@@ -581,64 +581,193 @@
     };
  
     // ================== COMBAT MODULES ==================
-    var ModKillaura = class extends a {
-        constructor() {
-            super("Killaura", "Combat", {
-                "Y Offset": 1.62,
-                "Reach": 5,
-                "Delay": 100
-            });
-            this.lastExecutionTime = null;
-        }
-        onRender() {
-            const now = Date.now();
-            if (o?.gameWorld?.player && now - this.lastExecutionTime >= this.options.Delay) {
-                this.lastExecutionTime = now;
-                this.tryKill();
+var ModKillaura = class extends a {
+    constructor() {
+        super("Killaura", "Combat", {
+            "Range": 4.5,
+            "CPS": 10,
+            "Rotation": ["Fast", "None"],
+            "Target Players": true,
+            "Target Zombies": false,
+            "Target Mobs": false,
+            "Ignore List": "",
+            "Prefer Unobstructed": false
+        });
+        this._interval = null;
+        this._lastAttack = 0;
+    }
+
+    get gw() { return o?.gameWorld; }
+
+    _isIgnored(name) {
+        const raw = this.options["Ignore List"];
+        if (!raw || !raw.trim()) return false;
+        const list = raw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+        return list.includes(String(name || "").toLowerCase());
+    }
+
+    _passesFilter(p) {
+        if (!p || p.isAlive === false) return false;
+        if (p.isZombie === true) return this.options["Target Zombies"];
+        if (p.isShooter === true || p.isZombie === false) return this.options["Target Players"];
+        return this.options["Target Mobs"];
+    }
+
+    _isBlocked(camPos, targetPos) {
+        const gw = this.gw;
+        const cm = gw?.chunkManager;
+        if (!cm || typeof cm.getBlock !== "function") return false;
+        const dx = targetPos.x - camPos.x;
+        const dy = (targetPos.y + 0.9) - camPos.y;
+        const dz = targetPos.z - camPos.z;
+        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 0.1) return false;
+        const nx = dx / len, ny = dy / len, nz = dz / len;
+        const step = 0.4;
+        const steps = Math.ceil(len / step);
+        for (let i = 1; i < steps; i++) {
+            const d = i * step;
+            const bx = Math.floor(camPos.x + nx * d);
+            const by = Math.floor(camPos.y + ny * d);
+            const bz = Math.floor(camPos.z + nz * d);
+            const bid = cm.getBlock(bx, by, bz);
+            if (bid && bid !== 0) {
+                const blocks = gw.structuredItems?.blocks;
+                if (blocks) {
+                    const bd = blocks[bid];
+                    if (bd && (bd.style === 12 || bd.style === 14 || bd.physTransp === true)) continue;
+                }
+                return true;
             }
         }
-        tryKill() {
-            const reach = this.options.Reach;
-            const yOffset = this.options["Y Offset"];
-            const target = m.getClosestPlayer();
-            if (!target) return;
-            
-            const playerPos = {
-                x: o.gameWorld.player.position.x,
-                y: o.gameWorld.player.position.y + yOffset,
-                z: o.gameWorld.player.position.z
-            };
-            const targetPos = target._model.position;
-            
-            let dir = {
-                x: playerPos.x - targetPos.x,
-                y: playerPos.y - targetPos.y,
-                z: playerPos.z - targetPos.z
-            };
-            const dist = Math.sqrt(dir.x*dir.x + dir.y*dir.y + dir.z*dir.z);
-            if (dist !== 0) {
-                dir.x /= dist; dir.y /= dist; dir.z /= dist;
-            }
-            dir.x = -dir.x; dir.y = -dir.y; dir.z = -dir.z;
-            
-            const actualDist = Math.sqrt(
-                Math.pow(playerPos.x - targetPos.x, 2) +
-                Math.pow(playerPos.y - targetPos.y, 2) +
-                Math.pow(playerPos.z - targetPos.z, 2)
-            );
-            
-            if (actualDist < reach) {
-                o.gameWorld.server.sendData(13, [
-                    o.gameWorld.time.localServerTimeMs,
-                    playerPos.x, playerPos.y, playerPos.z,
-                    dir.x, dir.y, dir.z,
-                    actualDist,
-                    target.id
-                ]);
+        return false;
+    }
+
+    _getCandidates() {
+        const gw = this.gw;
+        const me = gw?.player;
+        const players = gw?.server?.players;
+        if (!me || !players) return [];
+        const camPos = me.position;
+        const range = Number(this.options["Range"]) || 4.5;
+        const out = [];
+
+        // server.players は Map。forEach の第2引数が Map キー（sessionId）
+        players.forEach((p, key) => {
+            if (p === me) return;
+            if (!this._passesFilter(p)) return;
+            const pos = p.model?.position || p._model?.position;
+            if (!pos) return;
+            const dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
+            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist > range) return;
+            // ★ id は Map キー（sessionId文字列）を使う
+            out.push({ player: p, pos, dist, id: key || p.sessionId });
+        });
+
+        if (this.options["Target Mobs"]) {
+            const sm = gw?.systemsManager;
+            if (sm?.activeSystems) {
+                sm.activeSystems.forEach(sys => {
+                    if (!sys?.allMobs) return;
+                    let arr = [];
+                    if (sys.allMobs instanceof Map) arr = Array.from(sys.allMobs.entries());
+                    else if (Array.isArray(sys.allMobs)) arr = sys.allMobs.map((m, i) => [i, m]);
+                    else arr = Object.entries(sys.allMobs);
+                    arr.forEach(([key, m]) => {
+                        if (!m || m.isAlive === false) return;
+                        const pos = m.model?.position || m._model?.position;
+                        if (!pos) return;
+                        const dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
+                        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                        if (dist > range) return;
+                        out.push({ player: m, pos, dist, id: key || m.id });
+                    });
+                });
             }
         }
-    };
- 
+
+        out.sort((a, b) => a.dist - b.dist);
+        return out;
+    }
+
+    _lookAt(targetPos) {
+        const me = this.gw?.player;
+        if (!me || !me.rotation) return;
+        const n = me.position;
+        const dx = targetPos.x - n.x;
+        const dz = targetPos.z - n.z;
+        const dy = (targetPos.y + 0.9) - (n.y + 1.6);
+        const yaw = Math.atan2(dx, dz);
+        const horiz = Math.hypot(dx, dz);
+        const pitch = Math.atan2(dy, horiz);
+        me.rotation.y = yaw;
+        me.rotation.x = Math.max(Math.min(pitch, Math.PI / 2), -Math.PI / 2);
+    }
+
+    _attack(target) {
+        const gw = this.gw;
+        const me = gw?.player;
+        if (!me || !target) return;
+        const yaw = me.rotation.y;
+        const pitch = me.rotation.x;
+        const dirX = -Math.sin(yaw) * Math.cos(pitch);
+        const dirY = Math.sin(pitch);
+        const dirZ = -Math.cos(yaw) * Math.cos(pitch);
+        const dx = target.pos.x - me.position.x;
+        const dy = (target.pos.y + 0.9) - (me.position.y + 1.6);
+        const dz = target.pos.z - me.position.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        gw.server.sendData(13, [
+            gw.time?.localServerTimeMs ?? Date.now(),
+            me.position.x, me.position.y + 1.6, me.position.z,
+            dirX, dirY, dirZ,
+            dist,
+            target.id
+        ]);
+    }
+
+    _tick() {
+        const gw = this.gw;
+        if (!gw?.player) return;
+        const candidates = this._getCandidates();
+        if (candidates.length === 0) return;
+
+        let target = null;
+        if (this.options["Prefer Unobstructed"]) {
+            for (const c of candidates) {
+                if (!this._isBlocked(gw.player.position, c.pos)) { target = c; break; }
+            }
+            if (!target) target = candidates[0];
+        } else {
+            target = candidates[0];
+        }
+
+        const rotMode = this.options["Rotation"][0];
+        if (rotMode !== "None") this._lookAt(target.pos);
+
+        const cps = Number(this.options["CPS"]) || 10;
+        const interval = 1000 / cps;
+        const now = Date.now();
+        if (now - this._lastAttack >= interval) {
+            this._lastAttack = now;
+            this._attack(target);
+        }
+    }
+
+    onEnable() {
+        if (this._interval) clearInterval(this._interval);
+        this._interval = setInterval(() => {
+            if (this.isEnabled) this._tick();
+        }, 25);
+    }
+
+    onDisable() {
+        if (this._interval) { clearInterval(this._interval); this._interval = null; }
+    }
+
+    onSettingUpdate() {}
+};
     var ModGunModifier = class extends a { 
         constructor() { 
             super("GunModifier", "Combat", { 
