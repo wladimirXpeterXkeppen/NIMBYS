@@ -581,216 +581,397 @@
     };
  
     // ================== COMBAT MODULES ==================
+// ================== LEGIT KILLAURA (Vezula移植 完全版) ==================
 var ModKillaura = class extends a {
     constructor() {
         super("Killaura", "Combat", {
-            "Range": 4.5,
-            "CPS": 10,
-            "Rotation": ["Fast", "None"],
+            "Range": 4.0,
+            "CPS": 8,
+            "Rotation": ["Smooth", "Fast", "None"],
             "Target Players": true,
             "Target Zombies": false,
             "Target Mobs": false,
             "Ignore List": "",
-            "Prefer Unobstructed": false
+            "Prefer Unobstructed": true,
+            "Check FOV": true,
+            "FOV": 120,
+            "Swing Animation": true
         });
         this._interval = null;
         this._lastAttack = 0;
+        this._visYaw = 0;
+        this._visPitch = 0;
+        this._curYaw = 0;
+        this._curPitch = 0;
+        this._targetRef = null;
+        this._lastWorld = null;
     }
 
     get gw() { return o?.gameWorld; }
 
+    // ---------- ユーティリティ ----------
+    _normYaw(a) {
+        a = a % (Math.PI * 2);
+        if (a > Math.PI) a -= Math.PI * 2;
+        if (a < -Math.PI) a += Math.PI * 2;
+        return a;
+    }
+    _shortArc(target, cur) {
+        let d = this._normYaw(target) - this._normYaw(cur);
+        if (d > Math.PI) d -= Math.PI * 2;
+        if (d < -Math.PI) d += Math.PI * 2;
+        return d;
+    }
     _isIgnored(name) {
         const raw = this.options["Ignore List"];
         if (!raw || !raw.trim()) return false;
         const list = raw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
         return list.includes(String(name || "").toLowerCase());
     }
-
     _passesFilter(p) {
         if (!p || p.isAlive === false) return false;
-        if (p.isZombie === true) return this.options["Target Zombies"];
-        if (p.isShooter === true || p.isZombie === false) return this.options["Target Players"];
-        return this.options["Target Mobs"];
+        if (p.isZombie === true) return !!this.options["Target Zombies"];
+        if (p.isShooter === true || p.isZombie === false) return !!this.options["Target Players"];
+        return !!this.options["Target Mobs"];
     }
 
-    _isBlocked(camPos, targetPos) {
-        const gw = this.gw;
+    // ---------- DDA レイキャスト（遮蔽判定） ----------
+    _rayMarch(gw, ox, oy, oz, dx, dy, dz, far) {
         const cm = gw?.chunkManager;
-        if (!cm || typeof cm.getBlock !== "function") return false;
-        const dx = targetPos.x - camPos.x;
-        const dy = (targetPos.y + 0.9) - camPos.y;
-        const dz = targetPos.z - camPos.z;
-        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (len < 0.1) return false;
-        const nx = dx / len, ny = dy / len, nz = dz / len;
-        const step = 0.4;
-        const steps = Math.ceil(len / step);
-        for (let i = 1; i < steps; i++) {
-            const d = i * step;
-            const bx = Math.floor(camPos.x + nx * d);
-            const by = Math.floor(camPos.y + ny * d);
-            const bz = Math.floor(camPos.z + nz * d);
-            const bid = cm.getBlock(bx, by, bz);
+        if (!cm || typeof cm.getBlock !== "function") return far;
+        const blocks = gw.structuredItems?.blocks;
+        let ix = Math.floor(ox), iy = Math.floor(oy), iz = Math.floor(oz);
+        const sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+        const sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+        const sz = dz > 0 ? 1 : (dz < 0 ? -1 : 0);
+        const tdx = Math.abs(dx) < 1e-9 ? Infinity : Math.abs(1 / dx);
+        const tdy = Math.abs(dy) < 1e-9 ? Infinity : Math.abs(1 / dy);
+        const tdz = Math.abs(dz) < 1e-9 ? Infinity : Math.abs(1 / dz);
+        let tmx = sx > 0 ? (ix + 1 - ox) / dx : (sx < 0 ? (ix - ox) / dx : Infinity);
+        let tmy = sy > 0 ? (iy + 1 - oy) / dy : (sy < 0 ? (iy - oy) / dy : Infinity);
+        let tmz = sz > 0 ? (iz + 1 - oz) / dz : (sz < 0 ? (iz - oz) / dz : Infinity);
+        let t = 0;
+        for (let step = 0; step < 160; step++) {
+            if (t > far) return far;
+            const bid = cm.getBlock(ix, iy, iz);
             if (bid && bid !== 0) {
-                const blocks = gw.structuredItems?.blocks;
+                let solid = true;
                 if (blocks) {
                     const bd = blocks[bid];
-                    if (bd && (bd.style === 12 || bd.style === 14 || bd.physTransp === true)) continue;
+                    if (bd) {
+                        if (bd.style === 12 || bd.style === 14 || bd.physTransp === true) solid = false;
+                    }
                 }
-                return true;
+                if (solid) return t;
             }
+            if (tmx < tmy && tmx < tmz) { t = tmx; ix += sx; tmx += tdx; }
+            else if (tmy < tmz) { t = tmy; iy += sy; tmy += tdy; }
+            else { t = tmz; iz += sz; tmz += tdz; }
         }
-        return false;
+        return far;
     }
 
-    _getCandidates() {
+    // AABB vs ray
+    _rayAABB(ox, oy, oz, dx, dy, dz, minX, minY, minZ, maxX, maxY, maxZ, far) {
+        let tmin = 0, tmax = far;
+        const axes = [[ox, dx, minX, maxX], [oy, dy, minY, maxY], [oz, dz, minZ, maxZ]];
+        for (const [o, d, mn, mx] of axes) {
+            if (Math.abs(d) < 1e-9) { if (o < mn || o > mx) return -1; }
+            else {
+                let t1 = (mn - o) / d, t2 = (mx - o) / d;
+                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+                if (t1 > tmin) tmin = t1;
+                if (t2 < tmax) tmax = t2;
+                if (tmin > tmax) return -1;
+            }
+        }
+        if (tmax < 0) return -1;
+        return tmin;
+    }
+
+    _getEntityBox(p) {
+        try {
+            if (typeof p.getHitbox === "function") {
+                const hb = p.getHitbox();
+                if (hb && typeof hb.hitboxHeight === "number") {
+                    const w = (hb.maxHitboxRadius || 0.3) * 2;
+                    const h = hb.hitboxHeight;
+                    const minY = hb.hitboxMinYOffset || 0;
+                    return { half: { x: w / 2, y: h / 2, z: w / 2 }, yOff: minY };
+                }
+            }
+        } catch (_) {}
+        return { half: { x: 0.3, y: 0.9, z: 0.3 }, yOff: 0 };
+    }
+
+    // ---------- ターゲット選定 ----------
+    _pickTarget() {
         const gw = this.gw;
         const me = gw?.player;
+        if (!me) return null;
         const players = gw?.server?.players;
-        if (!me || !players) return [];
+        const range = Number(this.options["Range"]) || 4.0;
         const camPos = me.position;
-        const range = Number(this.options["Range"]) || 4.5;
-        const out = [];
+        const eye = { x: camPos.x, y: camPos.y + 1.6, z: camPos.z };
+        const cam = this._getCameraForward(me);
+        const fovRad = (Number(this.options["FOV"]) || 120) * Math.PI / 180;
+        const checkFov = this.options["Check FOV"] === true;
+        const preferUnobstructed = this.options["Prefer Unobstructed"] === true;
 
-        // server.players は Map。forEach の第2引数が Map キー（sessionId）
-        players.forEach((p, key) => {
-            if (p === me) return;
-            if (!this._passesFilter(p)) return;
-            const pos = p.model?.position || p._model?.position;
+        const candidates = [];
+        const consider = (entity, id, isPlayer) => {
+            if (!entity || entity === me) return;
+            if (entity.isAlive === false) return;
+            if (isPlayer && !this._passesFilter(entity)) return;
+            if (isPlayer && this._isIgnored(entity.name)) return;
+            const pos = entity.model?.position || entity._model?.position;
             if (!pos) return;
             const dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
             const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > range) return;
-            // ★ id は Map キー（sessionId文字列）を使う
-            out.push({ player: p, pos, dist, id: key || p.sessionId });
-        });
+            // FOVチェック
+            if (checkFov && cam) {
+                const tdx = pos.x - eye.x, tdy = (pos.y + 0.9) - eye.y, tdz = pos.z - eye.z;
+                const tlen = Math.sqrt(tdx * tdx + tdy * tdy + tdz * tdz) || 1;
+                const dot = (tdx / tlen) * cam.x + (tdy / tlen) * cam.y + (tdz / tlen) * cam.z;
+                const ang = Math.acos(Math.max(-1, Math.min(1, dot)));
+                if (ang > fovRad / 2) return;
+            }
+            // 遮蔽判定（AABB vs ray）
+            const box = this._getEntityBox(entity);
+            const minX = pos.x - box.half.x, maxX = pos.x + box.half.x;
+            const minY = pos.y + box.yOff, maxY = pos.y + box.yOff + box.half.y * 2;
+            const minZ = pos.z - box.half.z, maxZ = pos.z + box.half.z;
+            const dir = { x: (pos.x - eye.x), y: (pos.y + 0.9 - eye.y), z: (pos.z - eye.z) };
+            const dlen = Math.sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z) || 1;
+            dir.x /= dlen; dir.y /= dlen; dir.z /= dlen;
+            const wallDist = this._rayMarch(gw, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, dlen);
+            const tHit = this._rayAABB(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, minX, minY, minZ, maxX, maxY, maxZ, dlen);
+            const blocked = wallDist < dlen - 0.05;
+            candidates.push({
+                entity, id, pos, dist, blocked,
+                aim: { x: pos.x, y: pos.y + 0.9, z: pos.z }
+            });
+        };
 
+        if (players) {
+            players.forEach((p, key) => consider(p, key || p.sessionId, true));
+        }
         if (this.options["Target Mobs"]) {
             const sm = gw?.systemsManager;
-            if (sm?.activeSystems) {
-                sm.activeSystems.forEach(sys => {
-                    if (!sys?.allMobs) return;
-                    let arr = [];
-                    if (sys.allMobs instanceof Map) arr = Array.from(sys.allMobs.entries());
-                    else if (Array.isArray(sys.allMobs)) arr = sys.allMobs.map((m, i) => [i, m]);
-                    else arr = Object.entries(sys.allMobs);
-                    arr.forEach(([key, m]) => {
-                        if (!m || m.isAlive === false) return;
-                        const pos = m.model?.position || m._model?.position;
-                        if (!pos) return;
-                        const dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
-                        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                        if (dist > range) return;
-                        out.push({ player: m, pos, dist, id: key || m.id });
-                    });
-                });
-            }
+            sm?.activeSystems?.forEach(sys => {
+                if (!sys?.allMobs) return;
+                let arr = [];
+                if (sys.allMobs instanceof Map) arr = Array.from(sys.allMobs.entries());
+                else if (Array.isArray(sys.allMobs)) arr = sys.allMobs.map((m, i) => [i, m]);
+                else arr = Object.entries(sys.allMobs);
+                arr.forEach(([key, m]) => consider(m, key || m.id, false));
+            });
         }
 
-        out.sort((a, b) => a.dist - b.dist);
-        return out;
+        // ソート：Prefer Unobstructed なら遮蔽なし優先、その後距離
+        candidates.sort((a, b) => {
+            if (preferUnobstructed) {
+                if (a.blocked !== b.blocked) return a.blocked ? 1 : -1;
+            }
+            return a.dist - b.dist;
+        });
+        return candidates[0] || null;
     }
 
-    _lookAt(targetPos) {
-        const me = this.gw?.player;
-        if (!me || !me.rotation) return;
-        const n = me.position;
-        const dx = targetPos.x - n.x;
-        const dz = targetPos.z - n.z;
-        const dy = (targetPos.y + 0.9) - (n.y + 1.6);
+    _getCameraForward(me) {
+        try {
+            const cam = this.gw?.threeScene?.camera;
+            if (cam?.matrixWorld) {
+                const m = cam.matrixWorld.elements;
+                return { x: -m[8], y: -m[9], z: -m[10] };
+            }
+        } catch (_) {}
+        // フォールバック：プレイヤー回転から
+        const yaw = me.rotation?.y || 0, pitch = me.rotation?.x || 0;
+        return {
+            x: -Math.sin(yaw) * Math.cos(pitch),
+            y: Math.sin(pitch),
+            z: -Math.cos(yaw) * Math.cos(pitch)
+        };
+    }
+
+    // ---------- 視点操作 ----------
+    _calcAngles(eye, aim) {
+        const dx = aim.x - eye.x;
+        const dy = aim.y - eye.y;
+        const dz = aim.z - eye.z;
         const yaw = Math.atan2(dx, dz);
         const horiz = Math.hypot(dx, dz);
         const pitch = Math.atan2(dy, horiz);
-        me.rotation.y = yaw;
-        me.rotation.x = Math.max(Math.min(pitch, Math.PI / 2), -Math.PI / 2);
+        return { yaw, pitch: Math.max(Math.min(pitch, Math.PI / 2 - 0.01), -Math.PI / 2 + 0.01) };
     }
 
-    _attack(target) {
+    _sendRotation(me, yaw, pitch) {
         const gw = this.gw;
-        const me = gw?.player;
-        if (!me || !target) return;
-        const yaw = me.rotation.y;
-        const pitch = me.rotation.x;
-        const dirX = -Math.sin(yaw) * Math.cos(pitch);
-        const dirY = Math.sin(pitch);
-        const dirZ = -Math.cos(yaw) * Math.cos(pitch);
-        const dx = target.pos.x - me.position.x;
-        const dy = (target.pos.y + 0.9) - (me.position.y + 1.6);
-        const dz = target.pos.z - me.position.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        gw.server.sendData(13, [
-            gw.time?.localServerTimeMs ?? Date.now(),
-            me.position.x, me.position.y + 1.6, me.position.z,
-            dirX, dirY, dirZ,
-            dist,
-            target.id
-        ]);
+        // 内部の rotation を更新（他モジュールとの整合性）
+        if (me.rotation) {
+            me.rotation.y = yaw;
+            me.rotation.x = pitch;
+        }
+        // サーバーへ回転パケット（ID 1: TIME_STEP_INFO の r フィールド）
+        try {
+            gw.server.sendData(1, { r: [Number(pitch.toFixed(3)), Number(yaw.toFixed(3))] });
+        } catch (_) {}
     }
 
+    // ---------- 三人称モデル追従 ----------
+    _thirdPersonFrame(me) {
+        if (!me.rotation) return;
+        const targetYaw = me.rotation.y;
+        const targetPitch = me.rotation.x;
+        const d = this._shortArc(targetYaw, this._curYaw);
+        this._curYaw = this._normYaw(this._curYaw + d * 0.35);
+        this._curPitch += (targetPitch - this._curPitch) * 0.35;
+        try {
+            const sys = this.gw?.systemsManager?.activeSystems?.find(s => s?.model);
+            if (sys?.model?.rotation) sys.model.rotation.y = this._curYaw;
+            // 頭のピッチ
+            if (me.headObj3D?.rotation) {
+                me.headObj3D.rotation.x = Math.max(-1.2, Math.min(1.2, this._curPitch));
+            }
+        } catch (_) {}
+    }
+
+    // ---------- スイング ----------
+    _swing(me) {
+        if (!this.options["Swing Animation"]) return;
+        const gw = this.gw;
+        try {
+            // スイング開始
+            gw.server.sendData(1, { l: 1 });
+            // 250ms 後に終了
+            setTimeout(() => {
+                try { gw.server.sendData(1, { l: 0 }); } catch (_) {}
+            }, 250);
+            // クライアント側の腕アニメーション
+            if (me.animationsManager) {
+                me.animationsManager.swing?.();
+            }
+        } catch (_) {}
+    }
+
+    // ---------- ヒット送信 ----------
+    _sendHit(target, eye, dir, dist) {
+        const gw = this.gw;
+        const t = Number(gw.time?.localServerTimeMs) || Date.now();
+        const s = t - 130;
+        if (target.entity.isZombie !== undefined || target.entity.isShooter !== undefined) {
+            // プレイヤー（ゾンビ含む）
+            try {
+                gw.server.sendData(13, [
+                    s,
+                    eye.x, eye.y, eye.z,
+                    dir.x, dir.y, dir.z,
+                    dist,
+                    target.id
+                ]);
+            } catch (_) {}
+        } else {
+            // モブ
+            const rotY = target.entity?.model?.rotation?.y || 0;
+            try {
+                gw.server.sendData(522, [
+                    eye.x, eye.y, eye.z,
+                    dir.x, dir.y, dir.z,
+                    s,
+                    Number(target.id),
+                    rotY
+                ]);
+            } catch (_) {}
+        }
+    }
+
+    // ---------- メインtick ----------
     _tick() {
         const gw = this.gw;
-        if (!gw?.player) return;
-        const candidates = this._getCandidates();
-        if (candidates.length === 0) return;
-
-        let target = null;
-        if (this.options["Prefer Unobstructed"]) {
-            for (const c of candidates) {
-                if (!this._isBlocked(gw.player.position, c.pos)) { target = c; break; }
-            }
-            if (!target) target = candidates[0];
-        } else {
-            target = candidates[0];
+        const me = gw?.player;
+        if (!me) return;
+        // ワールド切替検出
+        if (gw !== this._lastWorld) {
+            this._lastWorld = gw;
+            this._curYaw = me.rotation?.y || 0;
+            this._curPitch = me.rotation?.x || 0;
         }
 
-        const rotMode = this.options["Rotation"][0];
-        if (rotMode !== "None") this._lookAt(target.pos);
+        const target = this._pickTarget();
+        if (!target) { this._targetRef = null; return; }
+        this._targetRef = target;
 
-        const cps = Number(this.options["CPS"]) || 10;
+        const eye = { x: me.position.x, y: me.position.y + 1.6, z: me.position.z };
+        const angles = this._calcAngles(eye, target.aim);
+
+        // 回転
+        const rotMode = this.options["Rotation"][0];
+        if (rotMode === "Fast") {
+            this._sendRotation(me, angles.yaw, angles.pitch);
+            this._curYaw = angles.yaw;
+            this._curPitch = angles.pitch;
+        } else if (rotMode === "Smooth") {
+            const d = this._shortArc(angles.yaw, this._visYaw || me.rotation.y);
+            const newYaw = this._normYaw((this._visYaw || me.rotation.y) + d * 0.5);
+            const newPitch = (this._visPitch || me.rotation.x) + (angles.pitch - (this._visPitch || me.rotation.x)) * 0.5;
+            this._visYaw = newYaw;
+            this._visPitch = newPitch;
+            this._sendRotation(me, newYaw, newPitch);
+            this._curYaw = newYaw;
+            this._curPitch = newPitch;
+        }
+        // None の場合は回転しない（HITだけ送る）
+
+        // 三人称モデル追従
+        this._thirdPersonFrame(me);
+
+        // CPS制御
+        const cps = Number(this.options["CPS"]) || 8;
         const interval = 1000 / cps;
         const now = Date.now();
-        if (now - this._lastAttack >= interval) {
-            this._lastAttack = now;
-            this._attack(target);
-        }
+        if (now - this._lastAttack < interval) return;
+        this._lastAttack = now;
+
+        // 方向ベクトル（回転後の視線）
+        const yaw = me.rotation?.y || 0;
+        const pitch = me.rotation?.x || 0;
+        const dir = {
+            x: -Math.sin(yaw) * Math.cos(pitch),
+            y: Math.sin(pitch),
+            z: -Math.cos(yaw) * Math.cos(pitch)
+        };
+        const dx = target.aim.x - eye.x, dy = target.aim.y - eye.y, dz = target.aim.z - eye.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+        this._swing(me);
+        this._sendHit(target, eye, dir, dist);
     }
 
     onEnable() {
         if (this._interval) clearInterval(this._interval);
+        const gw = this.gw;
+        if (gw?.player?.rotation) {
+            this._curYaw = gw.player.rotation.y || 0;
+            this._curPitch = gw.player.rotation.x || 0;
+            this._visYaw = this._curYaw;
+            this._visPitch = this._curPitch;
+        }
+        this._lastWorld = gw;
         this._interval = setInterval(() => {
             if (this.isEnabled) this._tick();
-        }, 25);
+        }, 25); // 40Hz
     }
 
     onDisable() {
         if (this._interval) { clearInterval(this._interval); this._interval = null; }
+        this._targetRef = null;
+        this._lastWorld = null;
     }
 
     onSettingUpdate() {}
 };
-    var ModGunModifier = class extends a { 
-        constructor() { 
-            super("GunModifier", "Combat", { 
-                Spread: 0.5, 
-                "Bullets per shot": 100, 
-                "Firerate (ms)": 1, 
-                "Bullet distance": 1000, 
-                "Reload Time": 1, 
-                Recoil: false 
-            }); 
-        } 
-        get gunSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.bulletsSystem); } 
-        onEnable() { 
-            let e = this.gunSystem.playerShooter.currPlayerWeaponSpec; 
-            e.bulletsPerShot = this.options["Bullets per shot"]; 
-            e.firerateMs = this.options["Firerate (ms)"]; 
-            e.distance = this.options["Bullet distance"]; 
-            e.startSpread = this.options.Spread; 
-            e.reloadTimeMs = this.options["Reload Time"]; 
-            if (!this.options.Recoil) { e.recoilAttackY = 0; e.recoilAttackX = 0; } 
-        } 
-    };
-    
 var ModAimbot = class extends a {
     constructor() {
         super("Aimbot", "Combat", {
