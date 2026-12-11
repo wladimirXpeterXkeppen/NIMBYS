@@ -813,6 +813,93 @@ var ModAimbot = class extends a {
         else if (!onAim && !onShoot) this.aimAtEnemy();
     }
 };
+// ================== GUN TWEAKS MODULE (Minehack武器改変のみ) ==================
+var ModGunTweaks = class extends a {
+    constructor() {
+        super("GunTweaks", "Combat", {
+            "Auto Fire": true,
+            "Firerate (ms)": 15,
+            "Reload Time (ms)": 1,
+            "Scope Time (sec)": 0.01,
+            "Bullet Distance": 9999,
+            "Recoil": 0.0001,
+            "Spread": 0.000001,
+            "Swap Time (ms)": 1
+        });
+        this._interval = null;
+    }
+
+    get gw() { return o?.gameWorld; }
+
+    _buildWeaponMod() {
+        return {
+            isAuto: this.options["Auto Fire"] === true || this.options["Auto Fire"] === "true",
+            firerateMs: Number(this.options["Firerate (ms)"]) || 15,
+            lastShootFirerateMs: Number(this.options["Firerate (ms)"]) || 15,
+            timeToScopeSec: Number(this.options["Scope Time (sec)"]) || 0.01,
+            reloadTimeMs: Number(this.options["Reload Time (ms)"]) || 1,
+            currAmmo: 30,
+            distance: Number(this.options["Bullet Distance"]) || 9999,
+            recoilDecayRatio: 999,
+            recoilMax: 0.000001,
+            maxCrouchSpread: Number(this.options["Spread"]) || 0.000001,
+            maxStandSpread: Number(this.options["Spread"]) || 0.000001,
+            maxJumpInaccuracy: Number(this.options["Spread"]) || 0.000001,
+            maxMoveInaccuracy: Number(this.options["Spread"]) || 0.000001,
+            knifeLongAttackDelayMs: 10,
+            knifeLongAttackFirerateMs: 15,
+            recoilAttackX: Number(this.options["Recoil"]) || 0.0001,
+            recoilAttackY: Number(this.options["Recoil"]) || 0.0001,
+            secondAttackDistance: 9999,
+            swapTimeMs: Number(this.options["Swap Time (ms)"]) || 1
+        };
+    }
+
+    _apply() {
+        const gw = this.gw;
+        if (!gw?.systemsManager?.activeSystems) return;
+        const mod = this._buildWeaponMod();
+
+        gw.systemsManager.activeSystems.forEach(sys => {
+            if (!sys) return;
+            if (sys.far !== undefined) sys.far = 9999;
+
+            if (sys.playerShooter?.currPlayerWeapon) {
+                Object.assign(sys.playerShooter.currPlayerWeapon, mod);
+            }
+            if (sys.playerShooter?.currPlayerWeaponSpec) {
+                Object.assign(sys.playerShooter.currPlayerWeaponSpec, mod);
+            }
+            // 連射間隔のリセット（Minehackと同じ挙動）
+            if (sys.playerShooter) {
+                try {
+                    Object.defineProperty(sys, 'cooldownRemainderMs', {
+                        get() { return 10; }, set() {}, configurable: true
+                    });
+                    Object.defineProperty(sys, 'shootPressedDelayer', {
+                        get() { return 1; }, set() {}, configurable: true
+                    });
+                } catch (_) {}
+            }
+        });
+    }
+
+    onEnable() {
+        if (this._interval) clearInterval(this._interval);
+        this._apply();
+        this._interval = setInterval(() => {
+            if (this.isEnabled) this._apply();
+        }, 100);
+    }
+
+    onDisable() {
+        if (this._interval) { clearInterval(this._interval); this._interval = null; }
+    }
+
+    onSettingUpdate() {
+        if (this.isEnabled) this._apply();
+    }
+};
     // ================== MISC MODULES ==================
     var ModInstabreak = class extends a { constructor() { super("Instabreak", "Misc", null); this.originalHardness = new Map(); } onEnable() { Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction) { if (!this.originalHardness.has(e)) this.originalHardness.set(e, e.destruction.durability); e.destruction.durability = 0; } }); } onDisable() { Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction && this.originalHardness.has(e)) e.destruction.durability = this.originalHardness.get(e); }); } };
     
