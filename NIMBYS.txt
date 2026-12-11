@@ -1044,7 +1044,7 @@ var ModGunTweaks = class extends a {
                 // Movement
                 ModAirjump, ModNoFall, ModVelocity, ModFly, ModSpeed, ModNoClip, ModTimer, ModHighJump, ModGroundSpeed, ModSpider, ModScaffold, ModAutoSprint, ModStep,
                 // Combat
-                ModKillaura, ModGunModifier, ModAimbot,
+                ModKillaura, ModGunModifier, ModAimbot, ModGunTweaks,
                 // Misc
                 ModInstabreak, ModNuker, ModAdBypass, ModFreeHeadcoins, ModFill, ModNoHunger, ModNoDrown, ModInstantRespawn, ModShopAnywhere, ModSelfHarm, ModBlockFinder, ModAirPlace,
                 // Fun
