@@ -1391,7 +1391,7 @@ var ModKillaura = class extends a {
   }
 };
 // ============================================================
-// 🔫 GunModifier (元々のNIMBYSの定義を復元)
+// 🔫 GunModifier (NIMBYS 元の定義を復元)
 // ============================================================
 var ModGunModifier = class extends a {
   constructor() {
@@ -1415,6 +1415,7 @@ var ModGunModifier = class extends a {
     if (!this.options.Recoil) { e.recoilAttackY = 0; e.recoilAttackX = 0; }
   }
 };
+
 var ModAimbot = class extends a {
     constructor() {
         super("Aimbot", "Combat", {
