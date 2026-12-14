@@ -1390,6 +1390,31 @@ var ModKillaura = class extends a {
     lkaStep(ctx, this, st);
   }
 };
+// ============================================================
+// 🔫 GunModifier (元々のNIMBYSの定義を復元)
+// ============================================================
+var ModGunModifier = class extends a {
+  constructor() {
+    super("GunModifier", "Combat", {
+      Spread: 0.5,
+      "Bullets per shot": 100,
+      "Firerate (ms)": 1,
+      "Bullet distance": 1000,
+      "Reload Time": 1,
+      Recoil: false
+    });
+  }
+  get gunSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.bulletsSystem); }
+  onEnable() {
+    let e = this.gunSystem.playerShooter.currPlayerWeaponSpec;
+    e.bulletsPerShot = this.options["Bullets per shot"];
+    e.firerateMs = this.options["Firerate (ms)"];
+    e.distance = this.options["Bullet distance"];
+    e.startSpread = this.options.Spread;
+    e.reloadTimeMs = this.options["Reload Time"];
+    if (!this.options.Recoil) { e.recoilAttackY = 0; e.recoilAttackX = 0; }
+  }
+};
 var ModAimbot = class extends a {
     constructor() {
         super("Aimbot", "Combat", {
