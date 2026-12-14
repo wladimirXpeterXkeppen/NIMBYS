@@ -499,7 +499,478 @@
     var ModHighJump = class extends a { constructor() { super("HighJump", "Movement", { "Jump Height": 25 }); } onRender() { if (o.gameWorld.player) o.gameWorld.player.velocity.jumpSpeed = parseFloat(this.options["Jump Height"]); } onDisable() { if (o.gameWorld.player) o.gameWorld.player.velocity.jumpSpeed = 8.285714285714286; } };
     var ModGroundSpeed = class extends a { constructor() { super("GroundSpeed", "Movement", { Speed: 15 }); } get playerPhysicsSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem).playerPhysicsSystem; } resetMovementSpeed() { if (o.gameWorld.player) { o.gameWorld.player.velocity.moveSpeed = 4.5; o.gameWorld.player.velocity.fastMoveSpeed = 6.4; } } onRender() { if (o?.gameWorld?.player) { if (o.gameWorld.player.collision.isGrounded) { o.gameWorld.player.velocity.moveSpeed = this.options.Speed; o.gameWorld.player.velocity.fastMoveSpeed = this.options.Speed; } else this.resetMovementSpeed(); } } onEnable() { let e = 0, t = 0; this.playerPhysicsSystem.BB.min.__defineGetter__("y", () => e - 0.1); this.playerPhysicsSystem.BB.max.__defineGetter__("y", () => t - 0.1); this.playerPhysicsSystem.BB.min.__defineSetter__("y", i => e = i); this.playerPhysicsSystem.BB.max.__defineSetter__("y", i => t = i); } onDisable() { this.resetMovementSpeed(); delete this.playerPhysicsSystem.BB.min.y; delete this.playerPhysicsSystem.BB.max.y; } };
     var ModSpider = class extends a { constructor() { super("Spider", "Movement", { Speed: 5 }); } get playerPhysicsSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem).playerPhysicsSystem; } get upAgainstWall() { return this.playerPhysicsSystem.playerVelVec3.x == 0 || this.playerPhysicsSystem.playerVelVec3.z == 0; } onRender() { if (o?.gameWorld?.player && o.gameWorld.player.inputs.jump && this.upAgainstWall) o.gameWorld.player.velocity.velVec3.y = this.options.Speed; } };
-    var ModScaffold = class extends a { constructor() { super("Scaffold", "Movement", null); } onRender() { if (!o?.gameWorld?.player) return; let e = Object.values(o.gameWorld.player.position).splice(0,3).map(Math.floor); e[1]--; let t = o.gameWorld.player.currentInventoryItemId, i = o.gameWorld.chunkManager.getBlock(...e), s = o.gameWorld.items[i]?.replaceable || false; (i == 0 || s) && t && o.gameWorld.chunkManager.setBlock(...e, t, true, true); } };
+ // ============================================================
+// 🧱 Scaffold (Vezula 移植版 - 高機能)
+// ============================================================
+const SC_SCAN_MS = 150;
+const SC_MOVE_SCAN_MS = 50;
+const SC_TOWER_SCAN_MS = 30;
+const SC_AHEAD = 0.7;
+const SC_SAME_TARGET_MS = 50;
+const SC_IDLE_RESTORE_MS = 400;
+const SC_SWITCH_BACK_MS = 400;
+
+function scGetCtx() {
+  try {
+    const gs = o.stores.get("gameState");
+    const inv = o.stores.get("inventoryState");
+    const gw = gs && gs.gameWorld;
+    if (!gs || !gw || !gw.player || !gw.chunkManager || !gw.systemsManager) return null;
+    return { gs, gw, inv };
+  } catch (err) { return null; }
+}
+function scFindKSystem(gw) {
+  try {
+    const sm = gw.systemsManager;
+    if (!sm) return null;
+    const pools = [sm.activeSystems, sm.notActiveSystems];
+    for (let i = 0; i < pools.length; i++) {
+      const arr = pools[i];
+      if (!arr || !Array.isArray(arr)) continue;
+      for (let j = 0; j < arr.length; j++) {
+        const s = arr[j];
+        if (s && s.model && s.animationsManager && s.playerModelRotationTo !== void 0 && s.config) return s;
+      }
+    }
+  } catch (err) {}
+  return null;
+}
+function scSetModelBackward(ks, yaw) {
+  if (!ks) return;
+  try {
+    if (ks._origLookAt === undefined) ks._origLookAt = !!ks.config.modelAlwaysLookAtCurrRotation;
+    ks.config.modelAlwaysLookAtCurrRotation = false;
+    const bw = (typeof yaw === 'number' ? yaw : 0) + Math.PI;
+    if (ks.model) ks.model.rotation.y = bw;
+    if (typeof ks.playerModelRotationTo === 'number') ks.playerModelRotationTo = bw;
+  } catch (err) {}
+}
+function scRestoreModel(ks) {
+  if (!ks) return;
+  try {
+    if (ks._origLookAt !== undefined && ks._origLookAt !== null) {
+      ks.config.modelAlwaysLookAtCurrRotation = ks._origLookAt;
+      ks._origLookAt = null;
+    }
+  } catch (err) {}
+}
+function scSendSwing(gw) {
+  try {
+    const srv = gw && gw.server;
+    if (srv && typeof srv.sendData === 'function') {
+      srv.sendData(1, { r: 1 });
+      setTimeout(() => { try { srv.sendData(1, { r: 0 }); } catch (e) {} }, 80);
+    }
+  } catch (e) {}
+  try {
+    let wsys = gw._scCachedW;
+    if (!wsys || gw._scCachedWGw !== gw) {
+      gw._scCachedW = null; gw._scCachedWGw = null;
+      const sm = gw.systemsManager;
+      if (sm && sm.activeSystems) {
+        const arr = sm.activeSystems;
+        for (let i = 0; i < arr.length; i++) {
+          const s = arr[i];
+          if (s && s.gameWorld === gw && s.animationsManager && typeof s.animationsManager.updateInput === 'function' && /PLAYER_ROTATION_SPEED_MULTIPLIER/.test(String(s.execute))) {
+            gw._scCachedW = s; gw._scCachedWGw = gw; wsys = s; break;
+          }
+        }
+      }
+    }
+    if (wsys && wsys.animationsManager) wsys.animationsManager.updateInput('r', 1);
+  } catch (e) { gw._scCachedW = null; gw._scCachedWGw = null; }
+}
+function scPlace(gw, ks, bx, by, bz, bid, yaw, ctx, st) {
+  try {
+    const cm = gw.chunkManager;
+    if (!cm || !cm.blocks || !cm.blocks[bid]) return;
+    if (cm.getBlock(bx, by, bz)) return;
+    if (st.scSpoofMode && st.scBlockSlot >= 0) {
+      scSpoofPlace(gw, ctx, bx, by, bz, bid, st.scBlockSlot);
+    } else {
+      cm.setBlock(bx, by, bz, bid, true, true);
+    }
+    scSetModelBackward(ks, yaw);
+    if (ks && ks.animationsManager) {
+      try { ks.animationsManager.updateInput('Put', 1); } catch (err) {}
+    }
+    const ee = gw.eventEmitter;
+    if (ee) {
+      try { ee.emit(50); } catch (err) {}
+      try { ee.emit(4, 'placed'); } catch (err) {}
+    }
+    scSendSwing(gw);
+    if (st.scIdleTimer) clearTimeout(st.scIdleTimer);
+    st.scIdleTimer = setTimeout(() => { st.scIdleTimer = null; scRestoreModel(ks); }, SC_IDLE_RESTORE_MS);
+  } catch (err) {}
+}
+function scMoveDir(p) {
+  try {
+    const v = p.velocity && p.velocity.velVec3;
+    if (v) {
+      const vx = typeof v.x === 'number' ? v.x : 0;
+      const vz = typeof v.z === 'number' ? v.z : 0;
+      const len = Math.sqrt(vx * vx + vz * vz);
+      if (len > 0.05) return { dx: vx / len, dz: vz / len };
+    }
+  } catch (err) {}
+  if (p.rotation) {
+    const y = typeof p.rotation.y === 'number' ? p.rotation.y : 0;
+    return { dx: -Math.sin(y), dz: -Math.cos(y) };
+  }
+  return { dx: 0, dz: 0 };
+}
+function scValidBlock(def) {
+  if (!def) return false;
+  if (def.physTransp) return false;
+  const n = typeof def.name === 'string' ? def.name : '';
+  if (/rope|string|thread|cobweb|^web$/i.test(n)) return false;
+  return true;
+}
+function scIsLamp(def) {
+  if (!def || def.category !== 575) return false;
+  if (def.physTransp) return false;
+  const n = typeof def.name === 'string' ? def.name.toLowerCase() : '';
+  return /lamp/.test(n) && !/lantern/.test(n);
+}
+function scPickable(def) {
+  if (!def) return false;
+  if (def.itemType !== 0) return false;
+  if (scIsLamp(def)) return true;
+  if (def.category !== 934) return false;
+  if (def.style !== 4 && def.style !== 11 && def.style !== 2 && def.style !== 9) return false;
+  if (def.physTransp) return false;
+  const n = typeof def.name === 'string' ? def.name.toLowerCase() : '';
+  if (/rope|string|thread|cobweb|vines?|seed|sprout|leav/i.test(n)) return false;
+  return true;
+}
+function scHeldUsable(def) {
+  if (!def) return false;
+  if (def.itemType !== 0) return false;
+  if (scIsLamp(def)) return true;
+  if (def.category !== 934) return false;
+  if (def.physTransp) return false;
+  const n = typeof def.name === 'string' ? def.name.toLowerCase() : '';
+  if (/rope|string|thread|cobweb|vines?|seed|sprout|leav|sap/i.test(n)) return false;
+  return true;
+}
+function scBlockPriority(def) {
+  if (!def) return 16;
+  const n = (typeof def.name === 'string' ? def.name : '').toLowerCase();
+  if (def.style === 9) return 1;
+  if (def.style === 4 && /stone bricks/.test(n)) return 3;
+  if (def.style === 4 && /bricks?/.test(n)) return 2;
+  if (def.style === 2 && /stone|granite|basalt|travertine|quartz|silicon|bluestone|infernite|phyllite|limestone|marble|slate|sandstone/.test(n)) return 4;
+  if (scIsLamp(def)) return 5;
+  if (def.style === 2) return 6;
+  if (/glass/.test(n) || def.style === 11) return 16;
+  if (/wood|log|bark|plank|timber|lumber/.test(n)) return 9;
+  if (/wool/.test(n)) return 10;
+  if (/stone/.test(n)) return 11;
+  if (/grass/.test(n)) return 12;
+  if (/dirt/.test(n)) return 13;
+  if (/ice/.test(n)) return 14;
+  return 16;
+}
+function scPickBestBlock(ctx, cm, mod) {
+  try {
+    const inv = ctx.inv;
+    if (!inv) return null;
+    const pocket = inv[1];
+    if (!pocket || !Array.isArray(pocket)) return null;
+    const cur = inv.selectedItem;
+    const curSlot = (typeof cur === 'number' && cur >= 0 && cur < 9) ? pocket[cur] : null;
+    if (curSlot && curSlot.id > 0 && curSlot.q > 0) {
+      const cdef = cm.blocks[curSlot.id];
+      if (scHeldUsable(cdef)) return { slot: cur, id: curSlot.id };
+    }
+    const mode = mod.options["Amount Blocks"];
+    let best = null, bestQ = 0, bestPri = 16;
+    for (let i = 0; i < 9; i++) {
+      const s = pocket[i];
+      if (!s || !s.id || s.id <= 0 || !s.q || s.q <= 0) continue;
+      const def = cm.blocks[s.id];
+      if (!scPickable(def)) continue;
+      const t = scBlockPriority(def);
+      if (best === null) { best = { slot: i, id: s.id }; bestQ = s.q; bestPri = t; continue; }
+      const qBetter = mode === 'Highest' ? s.q > bestQ : s.q < bestQ;
+      if (qBetter) { best = { slot: i, id: s.id }; bestQ = s.q; bestPri = t; continue; }
+      if (s.q === bestQ && t < bestPri) { best = { slot: i, id: s.id }; bestPri = t; }
+    }
+    return best;
+  } catch (err) { return null; }
+}
+function scSwitchToSlot(gw, ctx, slot) {
+  try {
+    const inv = ctx.inv;
+    if (!inv || !gw.server) return;
+    inv.selectedItem = slot;
+    if (typeof gw.server.sendUniqueMessage === 'function') gw.server.sendUniqueMessage(504, slot);
+    else if (typeof gw.server.sendData === 'function') gw.server.sendData(504, slot);
+  } catch (err) {}
+}
+function scIsThirdPerson(gw) {
+  try {
+    const p = gw && gw.player;
+    return !!(p && p.cameraMode === 2);
+  } catch (err) { return false; }
+}
+function scWrapSpoofEmitter(gw, st) {
+  try {
+    const em = gw && gw.eventEmitter;
+    if (!em || typeof em.emit !== 'function') return;
+    if (st.scSpoofEmWrap && st.scSpoofEmWrap.em === em) return;
+    scUnwrapSpoofEmitter(st);
+    const native = em.emit.bind(em);
+    const buf = [0, 0];
+    const wrap = function scSpoofEmit() {
+      const id = arguments.length > 0 ? arguments[0] : undefined;
+      const p = gw && gw.player;
+      if (id === 403 && p && p.cameraMode === 2 && st.scSpoofMode && st.scBlockSlot >= 0 && st.scSpoofArmedId > 0) {
+        buf[0] = id;
+        buf[1] = arguments.length >= 2 ? st.scSpoofArmedId : 0;
+        return native.apply(this, buf);
+      }
+      return native.apply(this, arguments);
+    };
+    st.scSpoofEmWrap = { gw, em, native, wrap };
+    em.emit = wrap;
+  } catch (err) {}
+}
+function scUnwrapSpoofEmitter(st) {
+  try {
+    if (st.scSpoofEmWrap) {
+      const w = st.scSpoofEmWrap;
+      if (w.em && w.em.emit === w.wrap) w.em.emit = w.native;
+      st.scSpoofEmWrap = null;
+    }
+  } catch (err) {}
+  st.scSpoofArmedId = 0;
+}
+function scSpoofHand(gw, id) {
+  try {
+    const p = gw && gw.player;
+    if (!p) return;
+    const nid = (typeof id === 'number' && id > 0) ? id : 0;
+    if (p.currentInventoryItemId !== nid) {
+      p.currentInventoryItemId = nid;
+      const ee = gw.eventEmitter;
+      if (ee) { try { ee.emit(403, nid); } catch (err) {} }
+    }
+  } catch (err) {}
+}
+function scSpoofHandRestore(gw, ctx) {
+  try {
+    const inv = ctx && ctx.inv;
+    const pocket = inv && inv[1];
+    const sel = (typeof inv.selectedItem === 'number' && inv.selectedItem >= 0) ? inv.selectedItem : 0;
+    const id = (pocket && pocket[sel] && pocket[sel].id > 0) ? pocket[sel].id : 0;
+    scSpoofHand(gw, id);
+  } catch (err) {}
+}
+function scSpoofClaim(gw, ctx, slot, st) {
+  try {
+    if (!gw || !gw.server || !ctx || !ctx.inv) return;
+    if (typeof gw.server.sendUniqueMessage === 'function') gw.server.sendUniqueMessage(504, slot);
+    else if (typeof gw.server.sendData === 'function') gw.server.sendData(504, slot);
+    const pocket = ctx.inv[1];
+    const bid = (pocket && pocket[slot] && pocket[slot].id > 0) ? pocket[slot].id : 0;
+    scWrapSpoofEmitter(gw, st);
+    st.scSpoofArmedId = bid;
+    if (scIsThirdPerson(gw)) scSpoofHand(gw, bid);
+    else scSpoofHandRestore(gw, ctx);
+  } catch (err) {}
+}
+function scSpoofResync(gw, ctx, st) {
+  try {
+    const inv = ctx && ctx.inv;
+    if (!gw || !gw.server || !inv) return;
+    const sel = (typeof inv.selectedItem === 'number' && inv.selectedItem >= 0) ? inv.selectedItem : 0;
+    if (typeof gw.server.sendUniqueMessage === 'function') gw.server.sendUniqueMessage(504, sel);
+    else if (typeof gw.server.sendData === 'function') gw.server.sendData(504, sel);
+    scSpoofHandRestore(gw, ctx);
+  } catch (err) {}
+}
+function scSpoofConsume(inv, slot) {
+  try {
+    const pocket = inv && inv[1];
+    if (!pocket || !Array.isArray(pocket) || typeof slot !== 'number' || slot < 0 || slot >= pocket.length) return;
+    const s = pocket[slot];
+    if (!s || !s.id || !s.q) return;
+    pocket[slot] = s.q > 1 ? { id: s.id, q: s.q - 1 } : { id: 0, q: 0 };
+  } catch (err) {}
+}
+function scSpoofPlace(gw, ctx, bx, by, bz, bid, slot) {
+  try {
+    const cm = gw.chunkManager;
+    const srv = gw.server;
+    if (!cm || !srv || typeof srv.sendData !== 'function') return;
+    srv.sendData(8, [slot, bx + ',' + by + ',' + bz, bid]);
+    cm.setBlock(bx, by, bz, bid, false, false);
+    scSpoofConsume(ctx && ctx.inv, slot);
+  } catch (err) {}
+}
+function scRestoreOrig(ctx, st) {
+  if (st.scBlockSlot < 0) return;
+  const now = Date.now();
+  if (now - st.scLastPlace < SC_SWITCH_BACK_MS) return;
+  scUnwrapSpoofEmitter(st);
+  try {
+    if (ctx && ctx.gw && ctx.inv) {
+      if (st.scSpoofMode) scSpoofResync(ctx.gw, ctx, st);
+      else if (st.scOrigSel >= 0) scSwitchToSlot(ctx.gw, ctx, st.scOrigSel);
+    }
+  } catch (err) {}
+  st.scBlockSlot = -1; st.scOrigSel = -1; st.scSpoofMode = false;
+}
+
+var ModScaffold = class extends a {
+  constructor() {
+    super("Scaffold", "Movement", {
+      "Auto Switch": true,
+      "Item Spoof": true,
+      "Amount Blocks": ["Smallest", "Highest"],
+      "Block Counter": true,
+      "Tower": true
+    });
+    this._st = {
+      scData: null, scFloorY: null, scLastTarget: null, scLastPlace: 0,
+      scIdleTimer: null, scScanTimer: null,
+      scBlockSlot: -1, scOrigSel: -1, scSpoofMode: false,
+      scSpoofEmWrap: null, scSpoofArmedId: 0
+    };
+    this._bcEl = null;
+    this._bcCountEl = null;
+    this._bcKey = null;
+  }
+  _timerMs(ms) { return Math.max(10, Math.round(ms)); }
+  onEnable() {
+    const st = this._st;
+    st.scData = null; st.scFloorY = null;
+    st.scLastTarget = null; st.scLastPlace = 0;
+    st.scBlockSlot = -1; st.scOrigSel = -1; st.scSpoofMode = false;
+    this._scTick();
+  }
+  onDisable() {
+    const st = this._st;
+    if (st.scScanTimer) { clearTimeout(st.scScanTimer); st.scScanTimer = null; }
+    if (st.scIdleTimer) { clearTimeout(st.scIdleTimer); st.scIdleTimer = null; }
+    if (st.scData) scRestoreModel(st.scData.ks);
+    st.scData = null; st.scFloorY = null;
+    st.scLastTarget = null; st.scLastPlace = 0;
+    scRestoreOrig(scGetCtx(), st);
+    scUnwrapSpoofEmitter(st);
+    st.scSpoofMode = false;
+    this._bcHide();
+  }
+  _bcHide() {
+    this._bcKey = null;
+    if (this._bcEl && this._bcEl.parentNode) this._bcEl.parentNode.removeChild(this._bcEl);
+    this._bcEl = null; this._bcCountEl = null;
+  }
+  _updateCounter(ctx) {
+    try {
+      const mod = this;
+      if (mod.options["Block Counter"] === false || !ctx) { this._bcHide(); return; }
+      const inv = ctx && ctx.inv;
+      const pocket = inv && inv[1];
+      if (!pocket || !Array.isArray(pocket)) { this._bcHide(); return; }
+      const st = this._st;
+      const cm = ctx.gw && ctx.gw.chunkManager;
+      const sel = (typeof inv.selectedItem === 'number' && inv.selectedItem >= 0 && inv.selectedItem < pocket.length) ? inv.selectedItem : -1;
+      let count = 0, iconId = 0, activeSlot = -1;
+      if (mod.options["Auto Switch"] !== false) {
+        let best = null;
+        if (st.scBlockSlot >= 0 && st.scBlockSlot < pocket.length) {
+          const ar = pocket[st.scBlockSlot];
+          if (ar && ar.id > 0 && ar.q > 0) best = { slot: st.scBlockSlot, id: ar.id };
+        }
+        if (!best) best = scPickBestBlock(ctx, cm, mod);
+        if (best && typeof best.slot === 'number') activeSlot = best.slot;
+      } else if (sel >= 0) {
+        const held = pocket[sel];
+        const heldDef = held && held.id > 0 && cm && cm.blocks ? cm.blocks[held.id] : null;
+        if (held && held.id > 0 && held.q > 0 && scHeldUsable(heldDef)) activeSlot = sel;
+      }
+      for (let i = 0; i < 9 && i < pocket.length; i++) {
+        const s = pocket[i];
+        if (!s || !s.id || s.id <= 0 || !s.q || s.q <= 0) continue;
+        const def = cm && cm.blocks ? cm.blocks[s.id] : null;
+        if (!scHeldUsable(def)) continue;
+        if (i === activeSlot) count += s.q;
+      }
+      if (activeSlot >= 0 && activeSlot < pocket.length) {
+        const as = pocket[activeSlot];
+        if (as && as.id > 0) iconId = as.id;
+      }
+      const key = 'n|' + count + '|' + iconId;
+      if (key === this._bcKey) return;
+      if (!this._bcEl) {
+        this._bcEl = document.createElement('div');
+        this._bcEl.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147482000;font-family:Product Sans,sans-serif;padding:7px 16px;border-radius:14px;border:1.5px solid rgba(74,222,128,0.85);background:rgba(10,10,16,0.55);box-shadow:0 0 16px rgba(74,222,128,0.35);pointer-events:none;user-select:none;color:#fff;font-weight:800;font-size:15px;';
+        document.body.appendChild(this._bcEl);
+      }
+      this._bcEl.textContent = count + ' Blocks Left';
+      this._bcKey = key;
+    } catch (err) {}
+  }
+  _scTick() {
+    if (!this.isEnabled) { this.onDisable(); return; }
+    const ctx = scGetCtx();
+    const st = this._st;
+    if (!ctx) {
+      st.scScanTimer = setTimeout(() => this._scTick(), this._timerMs(SC_SCAN_MS));
+      return;
+    }
+    const gw = ctx.gw;
+    this._updateCounter(ctx);
+    const p = gw.player;
+    const now = Date.now();
+    if (ctx.gs.layoutState !== 0 || window.NIMBYS?.moduleManager?.modules?.ClickGUI?.isOpen || !p.isAlive) {
+      scRestoreOrig(ctx, st);
+      st.scScanTimer = setTimeout(() => this._scTick(), this._timerMs(SC_SCAN_MS));
+      return;
+    }
+    if (!st.scData || st.scData.gw !== gw) {
+      if (st.scData) scRestoreModel(st.scData.ks);
+      scUnwrapSpoofEmitter(st);
+      st.scData = { gw, ks: scFindKSystem(gw) };
+      st.scFloorY = null; st.scLastTarget = null;
+      st.scBlockSlot = -1; st.scOrigSel = -1; st.scSpoofMode = false;
+    }
+    const cm = gw.chunkManager;
+    if (!cm || typeof cm.getBlock !== 'function' || !cm.blocks) {
+      scRestoreOrig(ctx, st);
+      st.scScanTimer = setTimeout(() => this._scTick(), this._timerMs(SC_SCAN_MS));
+      return;
+    }
+    const pos = p.position;
+    if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number' || typeof pos.z !== 'number') {
+      scRestoreOrig(ctx, st);
+      st.scScanTimer = setTimeout(() => this._scTick(), this._timerMs(SC_SCAN_MS));
+      return;
+    }
+    if (this.options["Auto Switch"] !== false) {
+      const inv = ctx.inv;
+      const sel = inv && typeof inv.selectedItem === 'number' ? inv.selectedItem : -1;
+      if (st.scSpoofMode && st.scBlockSlot >= 0) {
+        if (sel >= 0 && sel !== st.scOrigSel) {
+          const held = inv && inv[1] && sel >= 0 ? inv[1][sel] : null;
+          const heldDef = held && held.id > 0 && cm && cm.blocks ? cm.blocks[held.id] : null;
+          if (heldDef && scHeldUsable(heldDef)) {
+            scUnwrapSpoofEmitter(st);
+            st.scSpoofMode = false; st.scBlockSlot = -1; st.scOrigSel = -1;
+            scSpoofResync(gw, ctx, st);
+          } else st.scOrigSel = sel;
+        }
+        const ar = inv && inv[1] && st.scBlockSlot >= 0 ? inv[1][st.scBlockSlot] : null;
+        if (ar && ar.id > 0 && ar.q > 0) {
+          if (scIsThirdPerson(gw)) scSpoofHand(gw, ar.id);
+          else scSpoofHandRestore(gw, ctx);
+        }
+      } else if (st.scBlockSlot >= 0 && sel >= 0 && sel !== st.scBlockSlot && sel !== st.scOrigSel) {
+        st.scBlockSlot = -1; st.scOrigSel = -1;
+      } else if (st.scBlockSlot >= 0 && sel === st.scOrigSel)
  
     var ModAutoSprint = class extends a {
         constructor() {
