@@ -802,7 +802,7 @@ var ModScaffold = class extends a {
  
     // ================== COMBAT MODULES ==================
 // ============================================================
-// ⚔️ Killaura (Vezula Legit KillAura 移植版)
+// ⚔️ Killaura (Vezula Legit KillAura 移植版 - 射程拡張 + 壁越し + Spoof対応)
 // ============================================================
 const LKA_TICK_BASE_MS = 40;
 const LKA_TICK_JITTER_MS = 4;
@@ -849,15 +849,30 @@ function lkaGetCtx() {
     return { gs, gw };
   } catch (err) { return null; }
 }
+
+// 🔧 射程を 3〜15 に拡張
 function lkaRange(mod) {
   const r = mod?.options?.["Range (3-15)"];
   if (typeof r === 'number' && r >= 3 && r <= 15) return r + 0.1;
   return 8.1;
 }
+
 function lkaRotationFast(mod) {
   const rot = mod?.options?.["Rotation"];
   return Array.isArray(rot) ? rot[0] === 'Fast' : rot === 'Fast';
 }
+
+function lkaThroughWalls(mod) {
+  return mod?.options?.["Through Walls"] === true;
+}
+
+// 🔧 Spoof Distance 取得
+function lkaSpoofDistance(mod) {
+  const d = mod?.options?.["Spoof Distance (0-5)"];
+  if (typeof d === 'number' && d >= 0 && d <= 5) return d;
+  return 0;
+}
+
 function lkaPos3(obj) {
   if (!obj) return null;
   if (typeof obj.x === 'number' && typeof obj.y === 'number' && typeof obj.z === 'number') return obj;
@@ -902,27 +917,55 @@ function lkaMobAimYOffset(m) {
   const h = typeof m.hitboxHeight === 'number' ? m.hitboxHeight : 1.8;
   return h / 2;
 }
-function lkaEye(gw, p) {
+
+// 🔧 eye座標を Spoof Distance だけ視線方向にずらす
+function lkaEye(gw, p, mod) {
+  let baseEye = null;
   try {
     const comp = p && p.physicsPosComp;
     const lp = comp && comp.lerpPosTo;
     if (lp && typeof lp.x === 'number' && typeof lp.y === 'number' && typeof lp.z === 'number') {
-      return { x: lp.x, y: lp.y + ((p && p.collision && p.collision.height) || 1.8), z: lp.z };
+      baseEye = { x: lp.x, y: lp.y + ((p && p.collision && p.collision.height) || 1.8), z: lp.z };
     }
   } catch (err) {}
-  try {
-    const cam = gw.threeScene && (gw.threeScene.camera || gw.threeScene.activeCamera);
-    const r = cam && cam.userData && cam.userData.raycastStartV3;
-    if (r && typeof r.x === 'number' && typeof r.y === 'number' && typeof r.z === 'number') {
-      return { x: r.x, y: r.y, z: r.z };
-    }
-  } catch (err) {}
-  try {
-    const pos = lkaPos3(p && p.position);
-    if (pos) return { x: pos.x, y: pos.y + ((p && p.collision && p.collision.height) || 1.8), z: pos.z };
-  } catch (err) {}
-  return null;
+  if (!baseEye) {
+    try {
+      const cam = gw.threeScene && (gw.threeScene.camera || gw.threeScene.activeCamera);
+      const r = cam && cam.userData && cam.userData.raycastStartV3;
+      if (r && typeof r.x === 'number' && typeof r.y === 'number' && typeof r.z === 'number') {
+        baseEye = { x: r.x, y: r.y, z: r.z };
+      }
+    } catch (err) {}
+  }
+  if (!baseEye) {
+    try {
+      const pos = lkaPos3(p && p.position);
+      if (pos) baseEye = { x: pos.x, y: pos.y + ((p && p.collision && p.collision.height) || 1.8), z: pos.z };
+    } catch (err) {}
+  }
+  if (!baseEye) return null;
+
+  // 🔧 Spoof Distance 適用: 視線方向に前方オフセット
+  const spoofDist = lkaSpoofDistance(mod);
+  if (spoofDist > 0) {
+    try {
+      const rot = p && p.rotation;
+      const yaw = (rot && typeof rot.y === 'number') ? rot.y : 0;
+      const pitch = (rot && typeof rot.x === 'number') ? rot.x : 0;
+      const cosPitch = Math.cos(pitch);
+      const dx = -Math.sin(yaw) * cosPitch;
+      const dy = Math.sin(pitch);
+      const dz = -Math.cos(yaw) * cosPitch;
+      return {
+        x: baseEye.x + dx * spoofDist,
+        y: baseEye.y + dy * spoofDist,
+        z: baseEye.z + dz * spoofDist
+      };
+    } catch (err) {}
+  }
+  return baseEye;
 }
+
 function lkaEntry(eye, c, half, dir) {
   let t0 = 0, t1 = Infinity;
   for (let i = 0; i < 3; i++) {
@@ -1028,7 +1071,9 @@ function lkaBoxPre(eye, center, half, reach) {
          Math.abs(center.y - eye.y) <= reach + half.y + LKA_RANGE_EPS &&
          Math.abs(center.z - eye.z) <= reach + half.z + LKA_RANGE_EPS;
 }
-function lkaRank(gw, eye, cand, reach) {
+
+// 🔧 Through Walls オプション対応
+function lkaRank(gw, eye, cand, reach, mod) {
   const c = cand.center;
   const ccx = c.x - eye.x, ccy = c.y - eye.y, ccz = c.z - eye.z;
   const cLen = Math.sqrt(ccx * ccx + ccy * ccy + ccz * ccz);
@@ -1038,6 +1083,7 @@ function lkaRank(gw, eye, cand, reach) {
   if (hLen - hMH > reach + LKA_RANGE_EPS) return null;
   if (Math.abs(ccy) > reach + cand.half.y) return null;
   const offsets = [LKA_AIM_UP, LKA_AIM_TOP, 0, -LKA_AIM_DOWN];
+  const throughWalls = lkaThroughWalls(mod);
   for (let oi = 0; oi < offsets.length; oi++) {
     const aim = { x: c.x, y: c.y + cand.half.y * offsets[oi], z: c.z };
     const ax = aim.x - eye.x, ay = aim.y - eye.y, az = aim.z - eye.z;
@@ -1047,11 +1093,13 @@ function lkaRank(gw, eye, cand, reach) {
     const entry = lkaEntry(eye, c, cand.half, dir);
     if (entry < 0) continue;
     const far = Math.max(entry, LKA_FAR_EPS);
-    if (lkaOccluded(gw, eye, dir, far - LKA_OCC_LEAD, cand.kind === 'mob')) continue;
+    // 🔧 Through Walls が有効ならオクルージョン判定をスキップ
+    if (!throughWalls && lkaOccluded(gw, eye, dir, far - LKA_OCC_LEAD, cand.kind === 'mob')) continue;
     return { far: far, aim: aim };
   }
   return null;
 }
+
 function lkaPickTarget(ctx, eye, reach, mod) {
   const gw = ctx.gw;
   let best = null, bestFar = Infinity;
@@ -1066,7 +1114,7 @@ function lkaPickTarget(ctx, eye, reach, mod) {
         const center = { x: pos.x, y: pos.y + half.y, z: pos.z };
         const aim = { x: pos.x, y: center.y + half.y * LKA_AIM_UP, z: pos.z };
         if (!lkaBoxPre(eye, center, half, reach)) return;
-        const r = lkaRank(gw, eye, { center, half, aim, kind: 'player' }, reach);
+        const r = lkaRank(gw, eye, { center, half, aim, kind: 'player' }, reach, mod);
         if (r && r.far < bestFar) { bestFar = r.far; best = { kind: 'player', id: sid, ref: p, center, half, aim: r.aim }; }
       });
     }
@@ -1080,7 +1128,7 @@ function lkaPickTarget(ctx, eye, reach, mod) {
         const center = { x: pos.x, y: pos.y + lkaMobAimYOffset(m), z: pos.z };
         const aim = { x: pos.x, y: center.y + half.y * LKA_AIM_UP, z: pos.z };
         if (!lkaBoxPre(eye, center, half, reach)) return;
-        const r = lkaRank(gw, eye, { center, half, aim, kind: 'mob' }, reach);
+        const r = lkaRank(gw, eye, { center, half, aim, kind: 'mob' }, reach, mod);
         if (r && r.far < bestFar) { bestFar = r.far; best = { kind: 'mob', id: id, ref: m, center, half, aim: r.aim }; }
       });
     }
@@ -1246,7 +1294,7 @@ function lkaSendHit(ctx, target, eye, dir, far) {
 function lkaStep(ctx, mod, st) {
   const gw = ctx.gw;
   const p = gw.player;
-  const eye = lkaEye(gw, p);
+  const eye = lkaEye(gw, p, mod);
   if (!eye) { if (++st.lkaVisMiss > LKA_VIS_HOLD_TICKS) lkaClearVis(st); return; }
   const reach = lkaRange(mod);
   if (!lkaRotationFast(mod)) lkaClearVis(st);
@@ -1255,7 +1303,7 @@ function lkaStep(ctx, mod, st) {
     const kindOn = (st.lkaTarget.kind === 'player') ? (mod.options["Target Players"] !== false) : (mod.options["Target Mobs"] !== false);
     if (kindOn) {
       const geo = lkaTargetGeo(ctx, st.lkaTarget);
-      const r = geo && lkaRank(gw, eye, { center: geo.center, half: geo.half, aim: geo.aim, kind: st.lkaTarget.kind }, reach);
+      const r = geo && lkaRank(gw, eye, { center: geo.center, half: geo.half, aim: geo.aim, kind: st.lkaTarget.kind }, reach, mod);
       if (r) {
         st.lkaTargetMiss = 0;
         target = { kind: st.lkaTarget.kind, id: st.lkaTarget.id, ref: geo.ref, center: geo.center, half: geo.half, aim: r.aim };
@@ -1324,13 +1372,16 @@ function lkaStep(ctx, mod, st) {
   lkaSendHit(ctx, target, eye, dir, far);
 }
 
+// 🔧 新しい設定オプション追加
 var ModKillaura = class extends a {
   constructor() {
     super("Killaura", "Combat", {
-      "Range (3-6)": 4,
+      "Range (3-15)": 8,
       "Rotation": ["None", "Fast"],
       "Target Players": true,
-      "Target Mobs": true
+      "Target Mobs": true,
+      "Through Walls": false,
+      "Spoof Distance (0-5)": 0
     });
     this._st = {
       lkaTarget: null, lkaTargetMiss: 0,
@@ -1390,6 +1441,7 @@ var ModKillaura = class extends a {
     lkaStep(ctx, this, st);
   }
 };
+
 // ============================================================
 // 🔫 GunModifier (NIMBYS 元の定義を復元)
 // ============================================================
