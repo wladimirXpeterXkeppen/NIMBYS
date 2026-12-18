@@ -800,7 +800,7 @@ var ModScaffold = class extends a {
         }
     };
  
-    // ================== COMBAT MODULES ==================
+// ================== COMBAT MODULES ==================
 // ============================================================
 // ⚔️ Killaura (Vezula Legit KillAura 移植版 - 射程拡張 + 壁越し + Spoof対応)
 // ============================================================
@@ -850,29 +850,23 @@ function lkaGetCtx() {
   } catch (err) { return null; }
 }
 
-// 🔧 射程を 3〜15 に拡張
 function lkaRange(mod) {
   const r = mod?.options?.["Range (3-15)"];
   if (typeof r === 'number' && r >= 3 && r <= 15) return r + 0.1;
   return 8.1;
 }
-
 function lkaRotationFast(mod) {
   const rot = mod?.options?.["Rotation"];
   return Array.isArray(rot) ? rot[0] === 'Fast' : rot === 'Fast';
 }
-
 function lkaThroughWalls(mod) {
   return mod?.options?.["Through Walls"] === true;
 }
-
-// 🔧 Spoof Distance 取得
 function lkaSpoofDistance(mod) {
   const d = mod?.options?.["Spoof Distance (0-5)"];
   if (typeof d === 'number' && d >= 0 && d <= 5) return d;
   return 0;
 }
-
 function lkaPos3(obj) {
   if (!obj) return null;
   if (typeof obj.x === 'number' && typeof obj.y === 'number' && typeof obj.z === 'number') return obj;
@@ -917,8 +911,6 @@ function lkaMobAimYOffset(m) {
   const h = typeof m.hitboxHeight === 'number' ? m.hitboxHeight : 1.8;
   return h / 2;
 }
-
-// 🔧 eye座標を Spoof Distance だけ視線方向にずらす
 function lkaEye(gw, p, mod) {
   let baseEye = null;
   try {
@@ -944,8 +936,6 @@ function lkaEye(gw, p, mod) {
     } catch (err) {}
   }
   if (!baseEye) return null;
-
-  // 🔧 Spoof Distance 適用: 視線方向に前方オフセット
   const spoofDist = lkaSpoofDistance(mod);
   if (spoofDist > 0) {
     try {
@@ -965,7 +955,6 @@ function lkaEye(gw, p, mod) {
   }
   return baseEye;
 }
-
 function lkaEntry(eye, c, half, dir) {
   let t0 = 0, t1 = Infinity;
   for (let i = 0; i < 3; i++) {
@@ -1071,8 +1060,6 @@ function lkaBoxPre(eye, center, half, reach) {
          Math.abs(center.y - eye.y) <= reach + half.y + LKA_RANGE_EPS &&
          Math.abs(center.z - eye.z) <= reach + half.z + LKA_RANGE_EPS;
 }
-
-// 🔧 Through Walls オプション対応
 function lkaRank(gw, eye, cand, reach, mod) {
   const c = cand.center;
   const ccx = c.x - eye.x, ccy = c.y - eye.y, ccz = c.z - eye.z;
@@ -1093,13 +1080,11 @@ function lkaRank(gw, eye, cand, reach, mod) {
     const entry = lkaEntry(eye, c, cand.half, dir);
     if (entry < 0) continue;
     const far = Math.max(entry, LKA_FAR_EPS);
-    // 🔧 Through Walls が有効ならオクルージョン判定をスキップ
     if (!throughWalls && lkaOccluded(gw, eye, dir, far - LKA_OCC_LEAD, cand.kind === 'mob')) continue;
     return { far: far, aim: aim };
   }
   return null;
 }
-
 function lkaPickTarget(ctx, eye, reach, mod) {
   const gw = ctx.gw;
   let best = null, bestFar = Infinity;
@@ -1372,7 +1357,6 @@ function lkaStep(ctx, mod, st) {
   lkaSendHit(ctx, target, eye, dir, far);
 }
 
-// 🔧 新しい設定オプション追加
 var ModKillaura = class extends a {
   constructor() {
     super("Killaura", "Combat", {
@@ -1442,183 +1426,6 @@ var ModKillaura = class extends a {
   }
 };
 
-// ============================================================
-// 🔫 GunModifier (NIMBYS 元の定義を復元)
-// ============================================================
-var ModGunModifier = class extends a {
-  constructor() {
-    super("GunModifier", "Combat", {
-      Spread: 0.5,
-      "Bullets per shot": 100,
-      "Firerate (ms)": 1,
-      "Bullet distance": 1000,
-      "Reload Time": 1,
-      Recoil: false
-    });
-  }
-  get gunSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.bulletsSystem); }
-  onEnable() {
-    let e = this.gunSystem.playerShooter.currPlayerWeaponSpec;
-    e.bulletsPerShot = this.options["Bullets per shot"];
-    e.firerateMs = this.options["Firerate (ms)"];
-    e.distance = this.options["Bullet distance"];
-    e.startSpread = this.options.Spread;
-    e.reloadTimeMs = this.options["Reload Time"];
-    if (!this.options.Recoil) { e.recoilAttackY = 0; e.recoilAttackX = 0; }
-  }
-};
-
-var ModAimbot = class extends a {
-    constructor() {
-        super("Aimbot", "Combat", {
-            "On Aim": "true",
-            "On Shoot": "true",
-            "Y Offset": 0.5,
-            "Target Mode": ["All", "Zombie Only", "Human Only"],
-            "Ignore List": "",
-            "Prefer Unobstructed": true,
-            "Max Check Distance": 30
-        });
-        this.lastExecutionTime = null;
-    }
-
-    // ゾンビ/人間フィルタ
-    _passesTargetFilter(entity) {
-        const mode = this.options["Target Mode"][0];
-        if (mode === "Zombie Only") return entity.isZombie === true;
-        if (mode === "Human Only") return entity.isZombie === false && entity.isShooter === true;
-        return true; // All
-    }
-
-    // 無視リスト（カンマ区切りの名前）
-    _isIgnored(entity) {
-        const raw = this.options["Ignore List"];
-        if (!raw || !raw.trim()) return false;
-        const names = raw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-        const n = String(entity.name || "").toLowerCase();
-        return names.includes(n);
-    }
-
-    // 遮蔽判定（AeroClient Physics.isBlocked 簡易版）
-    _isBlocked(camPos, targetPos) {
-        const gw = o.gameWorld;
-        const cm = gw?.chunkManager;
-        if (!cm || typeof cm.getBlock !== "function") return false;
-
-        const dx = targetPos.x - camPos.x;
-        const dy = (targetPos.y + 0.9) - camPos.y;
-        const dz = targetPos.z - camPos.z;
-        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (len < 0.1 || len > this.options["Max Check Distance"]) return false;
-
-        const nx = dx / len, ny = dy / len, nz = dz / len;
-        const step = 0.4;
-        const steps = Math.ceil(len / step);
-
-        for (let i = 1; i < steps; i++) {
-            const d = i * step;
-            const bx = Math.floor(camPos.x + nx * d);
-            const by = Math.floor(camPos.y + ny * d);
-            const bz = Math.floor(camPos.z + nz * d);
-            const bid = cm.getBlock(bx, by, bz);
-            if (bid && bid !== 0) {
-                // 透明ブロック（水・ガラス）をスキップ
-                const blocks = gw.structuredItems?.blocks;
-                if (blocks) {
-                    const bd = blocks[bid];
-                    if (bd) {
-                        if (bd.style === 12 || bd.style === 14) continue; // 流体・不可視
-                        if (bd.physTransp === true) continue;
-                    }
-                }
-                return true; // 遮蔽あり
-            }
-        }
-        return false;
-    }
-
-    // 候補を距離順に取得（フィルタ適用）
-    _getCandidates() {
-        const me = o.gameWorld.player;
-        const players = o.gameWorld.server.players;
-        if (!me || !players) return [];
-
-        const camPos = me.position;
-        const out = [];
-
-        players.forEach((p, id) => {
-            if (p === me) return;
-            if (!p.isAlive) return;
-            if (!this._passesTargetFilter(p)) return;
-            if (this._isIgnored(p)) return;
-
-            const pos = p.model?.position || p._model?.position;
-            if (!pos) return;
-
-            const dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
-            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            out.push({ player: p, pos, dist, id });
-        });
-
-        out.sort((a, b) => a.dist - b.dist);
-        return out;
-    }
-
-    aimAtEnemy() {
-        const me = o.gameWorld.player;
-        if (!me) return;
-
-        const candidates = this._getCandidates();
-        if (candidates.length === 0) return;
-
-        let target = null;
-        const preferUnobstructed = this.options["Prefer Unobstructed"] === true || this.options["Prefer Unobstructed"] === "true";
-
-        if (preferUnobstructed) {
-            // 遮蔽されていない最寄りを優先
-            for (const c of candidates) {
-                if (!this._isBlocked(me.position, c.pos)) {
-                    target = c;
-                    break;
-                }
-            }
-            // 全員遮蔽されている場合は最寄りをターゲット
-            if (!target) target = candidates[0];
-        } else {
-            target = candidates[0];
-        }
-
-        if (!target) return;
-
-        const s = target.pos;
-        const n = me.position;
-        const yOffset = parseFloat(this.options["Y Offset"]) || 0.5;
-
-        const l = { x: s.x - n.x, z: s.z - n.z };
-        const d = Math.atan2(l.x, l.z);
-        const y = s.y + yOffset - n.y;
-        const f = Math.hypot(l.x, l.z);
-        let g = Math.atan2(y, f);
-        g = Math.max(Math.min(g, Math.PI / 2), -Math.PI / 2);
-        const b = (d + Math.PI) % (2 * Math.PI);
-
-        me.rotation.y = b;
-        me.rotation.x = g;
-    }
-
-    onRender() {
-        if (!o?.gameWorld?.server) return;
-        const inputs = o.gameWorld.player?.inputs;
-        if (!inputs) return;
-
-        const onAim = this.options["On Aim"] == "true";
-        const onShoot = this.options["On Shoot"] == "true";
-
-        if (onAim && inputs.rightMB) this.aimAtEnemy();
-        else if (onShoot && inputs.leftMB) this.aimAtEnemy();
-        else if (!onAim && !onShoot) this.aimAtEnemy();
-    }
-};
 // ================== GUN TWEAKS MODULE (Minehack武器改変のみ) ==================
 var ModGunTweaks = class extends a {
     constructor() {
@@ -1665,18 +1472,15 @@ var ModGunTweaks = class extends a {
         const gw = this.gw;
         if (!gw?.systemsManager?.activeSystems) return;
         const mod = this._buildWeaponMod();
-
         gw.systemsManager.activeSystems.forEach(sys => {
             if (!sys) return;
             if (sys.far !== undefined) sys.far = 9999;
-
             if (sys.playerShooter?.currPlayerWeapon) {
                 Object.assign(sys.playerShooter.currPlayerWeapon, mod);
             }
             if (sys.playerShooter?.currPlayerWeaponSpec) {
                 Object.assign(sys.playerShooter.currPlayerWeaponSpec, mod);
             }
-            // 連射間隔のリセット（Minehackと同じ挙動）
             if (sys.playerShooter) {
                 try {
                     Object.defineProperty(sys, 'cooldownRemainderMs', {
@@ -1705,6 +1509,48 @@ var ModGunTweaks = class extends a {
     onSettingUpdate() {
         if (this.isEnabled) this._apply();
     }
+};
+
+// ================== (Aimbot はそのまま) ==================
+var ModAimbot = class extends a { 
+    constructor() { super("Aimbot", "Combat", { "On Aim": "true", "On Shoot": "true", "Y Offset": 0.5 }); this.lastExecutionTime = null; } 
+    getClosestEnemy(e, t) { 
+        let i = null, s = Infinity; 
+        t.forEach(n => { 
+            if (n?.model?.position && n.isAlive) { 
+                let l = x.calculateDistance(e.position, n.model.position); 
+                if (l < s) { s = l; i = n; } 
+            } 
+        }); 
+        return i; 
+    } 
+    aimAtEnemy() { 
+        let e = o.gameWorld.player; 
+        let t = o.gameWorld.server.players; 
+        if (!e || !t) return; 
+        let i = this.getClosestEnemy(e, t); 
+        if (i) { 
+            let s = i.model.position; 
+            let n = e.position; 
+            let l = { x: s.x - n.x, z: s.z - n.z }; 
+            let d = Math.atan2(l.x, l.z); 
+            let u = parseFloat(this.options["Y Offset"]); 
+            let y = s.y + u - n.y; 
+            let f = Math.hypot(l.x, l.z); 
+            let g = Math.atan2(y, f); 
+            g = Math.max(Math.min(g, Math.PI / 2), -Math.PI / 2); 
+            let b = (d + Math.PI) % (2 * Math.PI); 
+            e.rotation.y = b; 
+            e.rotation.x = g; 
+        } 
+    } 
+    onRender() { 
+        if (o?.gameWorld?.server) { 
+            if (this.options["On Aim"] == "true" && o.gameWorld.player.inputs.rightMB) this.aimAtEnemy(); 
+            else if (this.options["On Shoot"] == "true" && o.gameWorld.player.inputs.leftMB) this.aimAtEnemy(); 
+            else if (this.options["On Shoot"] !== "true" && this.options["On Aim"] !== "true") this.aimAtEnemy(); 
+        } 
+    } 
 };
     // ================== MISC MODULES ==================
     var ModInstabreak = class extends a { constructor() { super("Instabreak", "Misc", null); this.originalHardness = new Map(); } onEnable() { Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction) { if (!this.originalHardness.has(e)) this.originalHardness.set(e, e.destruction.durability); e.destruction.durability = 0; } }); } onDisable() { Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction && this.originalHardness.has(e)) e.destruction.durability = this.originalHardness.get(e); }); } };
