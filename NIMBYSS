@@ -8,18 +8,19 @@
     // ------------------------------ Base Module ------------------------------
     var a=class{constructor(e,t,i,n){this.name=e;this.category=t;this.options=i||{};this.keybind=n||null;this.waitingForBind=false;this.isEnabled=false;this.toggle=this.toggle.bind(this)}onEnable(){}onDisable(){}onRender(){}onSettingUpdate(){}enable(){this.isEnabled=true;c.emit("module.update",this);this.onEnable()}disable(){this.isEnabled=false;c.emit("module.update",this);this.onDisable()}toggle(){if(this.isEnabled){this.disable();showNotification(this.name,false)}else{this.enable();showNotification(this.name,true)}}};
 
-    // ================== 動的import方式のストア取得 ==================
+    // ================== 動的import方式のストア取得（修正版） ==================
     var o={
         _stores:new Map(),
+        _gw:null,
         async init(){
             const entry=Array.from(document.querySelectorAll('script[type="module"][src]')).find(s=>/\/assets\/index-[^/]+\.js(?:[?#].*)?$/.test(s.src));
-            if(!entry)throw new Error("MineFun の本体モジュールが見つかりません。minefun.io を再読み込みしてから実行してください。");
+            if(!entry)throw new Error("MineFun の本体モジュールが見つかりません。");
             const exports=await import(entry.src);
             for(const id of ["gameState","adsStore","userState"]){
                 const useStore=Object.values(exports).find(value=>typeof value==="function"&&value.$id===id);
                 if(useStore)this._stores.set(id,useStore());
             }
-            if(!this._stores.has("gameState"))throw new Error("公開モジュールに gameState がありません。MineFun 側の構造が再び変更された可能性があります。");
+            if(!this._stores.has("gameState"))throw new Error("gameState がありません。");
             await this.loadInventoryStore();
         },
         async loadInventoryStore(){
@@ -34,11 +35,36 @@
         async getStore(name){
             if(!this._stores.has(name)&&name==="inventoryState")await this.loadInventoryStore();
             const store=this._stores.get(name);
-            if(!store)throw new Error(name+" がまだ読み込まれていません。ゲーム内に入ってから再試行してください。");
+            if(!store)throw new Error(name+" がまだ読み込まれていません。");
             return store;
         },
         get stores(){return this._stores},
-        get gameWorld(){return this._stores.get("gameState")?.gameWorld}
+        get gameWorld(){
+            // 1. _stores から取得
+            try{
+                const gs=this._stores.get("gameState");
+                if(gs?.gameWorld)return gs.gameWorld;
+            }catch(e){}
+            // 2. キャッシュ
+            if(this._gw)return this._gw;
+            // 3. iframe の top ウィンドウの o から取得
+            try{
+                const topO=window[0]?.top?.o;
+                if(topO?.gameWorld){this._gw=topO.gameWorld;return this._gw;}
+                if(topO?._stores?.get("gameState")?.gameWorld){this._gw=topO._stores.get("gameState").gameWorld;return this._gw;}
+            }catch(e){}
+            // 4. window スキャン
+            try{
+                for(const key in window){
+                    try{
+                        const v=window[key];
+                        if(v?.player&&v?.gameWorld){this._gw=v.gameWorld;return this._gw;}
+                        if(v?.threeScene&&v?.player){this._gw=v;return this._gw;}
+                    }catch(e){}
+                }
+            }catch(e){}
+            return null;
+        }
     };
     // =================================================================
 
@@ -54,7 +80,7 @@
     
     function ce(e){let t=document.createElement("style");t.textContent=e;document.head.appendChild(t)}
     ce(`@font-face{font-family:"Product Sans";src:url(https://fonts.gstatic.com/s/productsans/v19/pxiDypQkot1TnFhsFMOfGShVF9eO.woff2)}:root{--NIMBYS-accent-color:linear-gradient(90deg,rgb(46,204,113) 0%,rgb(88,214,141) 100%);--button-color:rgb(40,40,40,0.9);--hover-color:rgb(50,50,50,0.9);--panel-bg:rgb(10,10,10,0.85);--text-color:#ffffff;--header-text-size:23px;--button-text-size:18px;--setting-text-size:14px}.gui-category-icon{margin-right:6px;font-size:18px;filter:grayscale(100%) brightness(0.6) drop-shadow(0px 1px 1px rgba(0,0,0,0.5))}.gui-panel{position:fixed;z-index:1000;width:190px;border-radius:8px;background-color:var(--panel-bg);box-shadow:0 4px 8px rgba(0,0,0,0.3);font-family:'Product Sans',sans-serif;color:var(--text-color);overflow:hidden}.gui-header{background-color:var(--header-bg);height:38px;font-weight:900;display:flex;align-items:center;justify-content:center;font-size:var(--header-text-size);cursor:grab}.gui-header:active{cursor:grabbing}.gui-button{height:32px;display:flex;align-items:center;padding-left:8px;box-sizing:border-box;cursor:pointer;border-radius:0;transition:all 0.3s;font-size:var(--button-text-size);font-weight:200;outline:none;background:var(--button-color);color:var(--text-color)}.gui-button.enabled{background:var(--NIMBYS-accent-color)}.gui-button:not(.enabled):hover{background:var(--hover-color)}.gui-background{position:absolute;left:0;top:0;z-index:999;height:100%;width:100%;backdrop-filter:blur(15px);background:rgba(0,0,0,0.3)}.gui-setting-container{display:flex;align-items:center;justify-content:space-between;background-color:var(--panel-bg);padding:2px}.gui-setting-label{font-size:var(--setting-text-size);margin-left:8px;font-weight:300;color:var(--text-color)}.gui-checkbox{width:13px;height:13px;border-radius:3px;background:var(--button-color);position:relative;margin:7px;cursor:pointer;transition:background 0.3s}.gui-checkbox.enabled{background:var(--NIMBYS-accent-color)}.gui-color-picker{width:13px;height:13px;border-radius:3px;position:relative;margin:7px;cursor:pointer}.gui-color-input{width:18px;height:18px;opacity:0;cursor:pointer}.gui-button-container{background-color:var(--panel-bg);display:flex;flex-direction:column}.gui-text-input{background:var(--button-color);border:none;color:var(--text-color);font-family:'Product Sans',sans-serif;font-size:var(--setting-text-size);width:35px;border-radius:3px;outline:none;transition:background 0.3s;text-align:center;margin:4px;margin-right:8px}.gui-text-input:hover,.gui-text-input:focus{background:var(--hover-color)}.gui-slider{-webkit-appearance:none;width:60px;height:3px;border-radius:2px;background:var(--button-color);outline:none;opacity:0.8;transition:opacity .2s}.gui-slider:hover{opacity:1}.gui-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:10px;height:10px;border-radius:50%;background:#4ade80;cursor:pointer}#liq-keystrokes{position:fixed;top:100px;left:20px;display:flex;flex-direction:column;gap:4px;font-family:'Product Sans',sans-serif;user-select:none;transform-origin:top left;z-index:9999}.ks-row{display:flex;gap:4px;justify-content:center}.ks-key{width:45px;height:45px;background:rgba(0,0,0,0.5);color:white;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:4px;font-weight:bold;transition:background 0.05s,transform 0.05s;font-size:16px;border:1px solid rgba(255,255,255,0.1)}.ks-key.active{background:rgba(255,255,255,0.6);color:black;transform:scale(0.95)}.ks-mouse{width:70px;font-size:14px}.ks-space{width:144px;height:25px}.ks-cps{font-size:10px;font-weight:normal;margin-top:2px;opacity:0.8}.ks-rgb .ks-key{color:var(--ks-rgb-color,white);border-color:var(--ks-rgb-color,rgba(255,255,255,0.1));text-shadow:0 0 5px var(--ks-rgb-color,transparent);box-shadow:inset 0 0 5px var(--ks-rgb-color,transparent),0 0 5px var(--ks-rgb-color,transparent)}.ks-rgb .ks-key.active{background:var(--ks-rgb-color,rgba(255,255,255,0.6));color:#000;text-shadow:none}.with-animations .gui-panel{animation:fadeInScale 0.3s ease-out}@keyframes fadeInScale{from{opacity:0;transform:scale(0.9)}to{opacity:1;transform:scale(1)}}.with-animations .gui-background{animation:fadeIn 0.3s ease-out}@keyframes fadeIn{from{opacity:0}to{opacity:1}}.with-animations .gui-button{transition:transform 0.2s ease,background 0.2s ease}.with-animations .gui-button:hover{transform:scale(1.01)}.with-animations .gui-setting-container{will-change:transform,opacity;transform-origin:top;animation:slideDown 0.25s ease-out forwards}@keyframes slideDown{from{opacity:0;transform:scaleY(0.8)}to{opacity:1;transform:scaleY(1)}}`);
- 
+
     // ================== VISUAL MODULES ==================
     var ModArraylist = class extends a {
         constructor() { super("Arraylist", "Visual"); this.namesMap = {}; this.arraylistContainer = null; this.initialized = false; }
@@ -232,9 +258,36 @@
  
     var ModFreecam = class extends a {
         constructor() { super("Freecam", "Visual", { "3rd person": "true" }); this._copy = null; this.realPos = null; }
-        get playerModel() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.model).model; }
-        onEnable() { let e = o.gameWorld; let t = 0; if (e.player.cameraMode == 1 && this.options["3rd person"] == "true") { o.gameWorld.switchCameraView(); t = 100; } o.gameWorld.server.msgsListeners[p.toClient.SET_INVISIBLE_MODE](); setTimeout(() => { this._copy = this._copy || this.playerModel.position.copy; this.playerModel.position.copy = () => { }; this.realPos = this.playerModel.position; }, t); }
-        onDisable() { o.gameWorld.server.msgsListeners[p.toClient.SET_WALK_MODE](); if (this.playerModel && this._copy) { this.playerModel.position.copy = this._copy.bind(this.playerModel.position); this.playerModel.position = this.realPos; } }
+        get playerModel() {
+            const gw = o?.gameWorld;
+            if (!gw?.systemsManager?.activeSystems) return null;
+            const sys = gw.systemsManager.activeSystems.find(e => e?.model);
+            return sys?.model || null;
+        }
+        onEnable() {
+            const gw = o?.gameWorld;
+            if (!gw) return;
+            let t = 0;
+            if (gw.player?.cameraMode == 1 && this.options["3rd person"] == "true") { gw.switchCameraView?.(); t = 100; }
+            try { gw.server?.msgsListeners?.[p.toClient.SET_INVISIBLE_MODE]?.(); } catch(err) {}
+            setTimeout(() => {
+                const model = this.playerModel;
+                if (!model) return;
+                this._copy = this._copy || model.position.copy;
+                model.position.copy = () => {};
+                this.realPos = model.position;
+            }, t);
+        }
+        onDisable() {
+            const gw = o?.gameWorld;
+            if (!gw) return;
+            try { gw.server?.msgsListeners?.[p.toClient.SET_WALK_MODE]?.(); } catch(err) {}
+            const model = this.playerModel;
+            if (model && this._copy) {
+                model.position.copy = this._copy.bind(model.position);
+                model.position = this.realPos;
+            }
+        }
     };
  
     var ModXray = class extends a {
@@ -409,37 +462,26 @@
         onRender() {
             const p = o?.gameWorld?.player;
             if (p) {
-                if (p.collision) {
-                    p.collision.fallDistance = 0;
-                    p.collision.fallDist = 0;
-                    p.collision.falling = false;
-                }
+                if (p.collision) { p.collision.fallDistance = 0; p.collision.fallDist = 0; p.collision.falling = false; }
                 if (p.fallDistance !== undefined) p.fallDistance = 0;
             }
         }
     };
     
     var ModVelocity = class extends a {
-        constructor() {
-            super("Velocity", "Movement", { "Horizontal": 90, "Vertical": 100, "Chance": 100, "Only When Hit": true });
-            this._lastVel = {x: 0, y: 0, z: 0};
-            this._kbDetected = false;
-        }
+        constructor() { super("Velocity", "Movement", { "Horizontal": 90, "Vertical": 100, "Chance": 100, "Only When Hit": true }); this._lastVel = {x: 0, y: 0, z: 0}; this._kbDetected = false; }
         onRender() {
             const p = o?.gameWorld?.player;
             if (!p || !p.velocity?.velVec3) return;
             const vel = p.velocity.velVec3;
-            const dx = vel.x - this._lastVel.x;
-            const dz = vel.z - this._lastVel.z;
+            const dx = vel.x - this._lastVel.x, dz = vel.z - this._lastVel.z;
             const suddenMove = Math.sqrt(dx*dx + dz*dz) > 0.12;
             const isHurt = p.hurtTime > 0;
             if ((suddenMove || isHurt) && (!this.options["Only When Hit"] || isHurt)) {
                 if (Math.random() * 100 <= this.options["Chance"]) {
                     const hFactor = (100 - this.options["Horizontal"]) / 100;
                     const vFactor = (100 - this.options["Vertical"]) / 100;
-                    vel.x *= hFactor;
-                    vel.z *= hFactor;
-                    vel.y *= vFactor;
+                    vel.x *= hFactor; vel.z *= hFactor; vel.y *= vFactor;
                     this._kbDetected = true;
                 }
             }
@@ -449,13 +491,13 @@
         onDisable() { this._lastVel = {x: 0, y: 0, z: 0}; this._kbDetected = false; }
     };
  
-    var ModFly = class extends a { constructor() { super("Fly", "Movement", { "Vertical Speed": 5 }); } onRender() { if (o?.gameWorld?.player) { o.gameWorld.player.velocity.gravity = 0; if (o.gameWorld.player.inputs.jump) o.gameWorld.player.velocity.velVec3.y = this.options["Vertical Speed"]; else if (o.gameWorld.player.inputs.crouch) o.gameWorld.player.velocity.velVec3.y = -this.options["Vertical Speed"]; else o.gameWorld.player.velocity.velVec3.y = 0; } } onDisable() { if (o.gameWorld.player) o.gameWorld.player.velocity.gravity = 23; } };
-    var ModSpeed = class extends a { constructor() { super("Speed", "Movement", { Speed: 15 }); } onRender() { if (o?.gameWorld?.player) { o.gameWorld.player.velocity.moveSpeed = this.options.Speed; o.gameWorld.player.velocity.fastMoveSpeed = this.options.Speed; } } onDisable() { if (o.gameWorld.player) o.gameWorld.player.velocity.moveSpeed = 4.5; o.gameWorld.player.velocity.fastMoveSpeed = 6.4; } };
-    var ModNoClip = class extends a { constructor() { super("NoClip", "Movement"); } get playerPhysicsSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem).playerPhysicsSystem; } onRender() { if (o?.gameWorld?.player) { this._og = this._og || this.playerPhysicsSystem.resolveBlockCollision; if (this.playerPhysicsSystem.resolveBlockCollision == this._og) this.playerPhysicsSystem.resolveBlockCollision = () => { }; } } onDisable() { if (this.playerPhysicsSystem) this.playerPhysicsSystem.resolveBlockCollision = this._og; } };
-    var ModTimer = class extends a { constructor() { super("Timer", "Movement", { Multiplier: 1.2 }); this.interval = null; } onEnable() { if (this.interval) clearInterval(this.interval); this.interval = setInterval(() => { let e = o.gameWorld.time; e.elapsedTimeMs += 20 * this.options.Multiplier; }, 20); } onDisable() { if (this.interval) clearInterval(this.interval); } };
-    var ModHighJump = class extends a { constructor() { super("HighJump", "Movement", { "Jump Height": 25 }); } onRender() { if (o.gameWorld.player) o.gameWorld.player.velocity.jumpSpeed = parseFloat(this.options["Jump Height"]); } onDisable() { if (o.gameWorld.player) o.gameWorld.player.velocity.jumpSpeed = 8.285714285714286; } };
-    var ModGroundSpeed = class extends a { constructor() { super("GroundSpeed", "Movement", { Speed: 15 }); } get playerPhysicsSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem).playerPhysicsSystem; } resetMovementSpeed() { if (o.gameWorld.player) { o.gameWorld.player.velocity.moveSpeed = 4.5; o.gameWorld.player.velocity.fastMoveSpeed = 6.4; } } onRender() { if (o?.gameWorld?.player) { if (o.gameWorld.player.collision.isGrounded) { o.gameWorld.player.velocity.moveSpeed = this.options.Speed; o.gameWorld.player.velocity.fastMoveSpeed = this.options.Speed; } else this.resetMovementSpeed(); } } onEnable() { let e = 0, t = 0; this.playerPhysicsSystem.BB.min.__defineGetter__("y", () => e - 0.1); this.playerPhysicsSystem.BB.max.__defineGetter__("y", () => t - 0.1); this.playerPhysicsSystem.BB.min.__defineSetter__("y", i => e = i); this.playerPhysicsSystem.BB.max.__defineSetter__("y", i => t = i); } onDisable() { this.resetMovementSpeed(); delete this.playerPhysicsSystem.BB.min.y; delete this.playerPhysicsSystem.BB.max.y; } };
-    var ModSpider = class extends a { constructor() { super("Spider", "Movement", { Speed: 5 }); } get playerPhysicsSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem).playerPhysicsSystem; } get upAgainstWall() { return this.playerPhysicsSystem.playerVelVec3.x == 0 || this.playerPhysicsSystem.playerVelVec3.z == 0; } onRender() { if (o?.gameWorld?.player && o.gameWorld.player.inputs.jump && this.upAgainstWall) o.gameWorld.player.velocity.velVec3.y = this.options.Speed; } };
+    var ModFly = class extends a { constructor() { super("Fly", "Movement", { "Vertical Speed": 5 }); } onRender() { if (o?.gameWorld?.player) { o.gameWorld.player.velocity.gravity = 0; if (o.gameWorld.player.inputs.jump) o.gameWorld.player.velocity.velVec3.y = this.options["Vertical Speed"]; else if (o.gameWorld.player.inputs.crouch) o.gameWorld.player.velocity.velVec3.y = -this.options["Vertical Speed"]; else o.gameWorld.player.velocity.velVec3.y = 0; } } onDisable() { if (o.gameWorld?.player) o.gameWorld.player.velocity.gravity = 23; } };
+    var ModSpeed = class extends a { constructor() { super("Speed", "Movement", { Speed: 15 }); } onRender() { if (o?.gameWorld?.player) { o.gameWorld.player.velocity.moveSpeed = this.options.Speed; o.gameWorld.player.velocity.fastMoveSpeed = this.options.Speed; } } onDisable() { if (o.gameWorld?.player) { o.gameWorld.player.velocity.moveSpeed = 4.5; o.gameWorld.player.velocity.fastMoveSpeed = 6.4; } } };
+    var ModNoClip = class extends a { constructor() { super("NoClip", "Movement"); } get playerPhysicsSystem() { const gw = o?.gameWorld; if (!gw?.systemsManager?.activeSystems) return null; const sys = gw.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem); return sys?.playerPhysicsSystem || null; } onRender() { const sys = this.playerPhysicsSystem; if (!sys) return; this._og = this._og || sys.resolveBlockCollision; if (sys.resolveBlockCollision == this._og) sys.resolveBlockCollision = () => {}; } onDisable() { const sys = this.playerPhysicsSystem; if (sys && this._og) sys.resolveBlockCollision = this._og; } };
+    var ModTimer = class extends a { constructor() { super("Timer", "Movement", { Multiplier: 1.2 }); this.interval = null; } onEnable() { if (this.interval) clearInterval(this.interval); this.interval = setInterval(() => { const gw = o.gameWorld; if (gw?.time) gw.time.elapsedTimeMs += 20 * this.options.Multiplier; }, 20); } onDisable() { if (this.interval) clearInterval(this.interval); } };
+    var ModHighJump = class extends a { constructor() { super("HighJump", "Movement", { "Jump Height": 25 }); } onRender() { if (o.gameWorld?.player) o.gameWorld.player.velocity.jumpSpeed = parseFloat(this.options["Jump Height"]); } onDisable() { if (o.gameWorld?.player) o.gameWorld.player.velocity.jumpSpeed = 8.285714285714286; } };
+    var ModGroundSpeed = class extends a { constructor() { super("GroundSpeed", "Movement", { Speed: 15 }); } get playerPhysicsSystem() { const gw = o?.gameWorld; if (!gw?.systemsManager?.activeSystems) return null; const sys = gw.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem); return sys?.playerPhysicsSystem || null; } resetMovementSpeed() { if (o.gameWorld?.player) { o.gameWorld.player.velocity.moveSpeed = 4.5; o.gameWorld.player.velocity.fastMoveSpeed = 6.4; } } onRender() { if (o?.gameWorld?.player) { if (o.gameWorld.player.collision.isGrounded) { o.gameWorld.player.velocity.moveSpeed = this.options.Speed; o.gameWorld.player.velocity.fastMoveSpeed = this.options.Speed; } else this.resetMovementSpeed(); } } onEnable() { const sys = this.playerPhysicsSystem; if (!sys?.BB) return; let e = 0, t = 0; sys.BB.min.__defineGetter__("y", () => e - 0.1); sys.BB.max.__defineGetter__("y", () => t - 0.1); sys.BB.min.__defineSetter__("y", i => e = i); sys.BB.max.__defineSetter__("y", i => t = i); } onDisable() { this.resetMovementSpeed(); const sys = this.playerPhysicsSystem; if (sys?.BB) { delete sys.BB.min.y; delete sys.BB.max.y; } } };
+    var ModSpider = class extends a { constructor() { super("Spider", "Movement", { Speed: 5 }); } get playerPhysicsSystem() { const gw = o?.gameWorld; if (!gw?.systemsManager?.activeSystems) return null; const sys = gw.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem); return sys?.playerPhysicsSystem || null; } onRender() { const gw = o?.gameWorld; const p = gw?.player; const sys = this.playerPhysicsSystem; if (!p || !sys) return; if (!p.inputs?.jump) return; const vel = p.velocity?.velVec3; const pvel = sys.playerVelVec3; const nearWall = (vel && (Math.abs(vel.x) < 0.01 || Math.abs(vel.z) < 0.01)) || (pvel && (pvel.x == 0 || pvel.z == 0)) || p.collision?.isCollidingHorizontal === true || p.collision?.isTouchingWall === true; if (nearWall) { if (p.velocity?.velVec3) p.velocity.velVec3.y = this.options.Speed; if (pvel) pvel.y = this.options.Speed; } } };
     var ModScaffold = class extends a { constructor() { super("Scaffold", "Movement", null); } onRender() { if (!o?.gameWorld?.player) return; let e = Object.values(o.gameWorld.player.position).splice(0,3).map(Math.floor); e[1]--; let t = o.gameWorld.player.currentInventoryItemId, i = o.gameWorld.chunkManager.getBlock(...e), s = o.gameWorld.items[i]?.replaceable || false; (i == 0 || s) && t && o.gameWorld.chunkManager.setBlock(...e, t, true, true); } };
  
     var ModAutoSprint = class extends a {
@@ -526,9 +568,7 @@
     };
  
     // ================== COMBAT MODULES ==================
-    // ============================================================
-    // ⚔️ Killaura (Vezula Legit KillAura 移植版 - 射程拡張 + 壁越し + Spoof対応)
-    // ============================================================
+    // Killaura（Vezula移植版）は省略せずに完全収録
     const LKA_TICK_BASE_MS = 40;
     const LKA_TICK_JITTER_MS = 4;
     const LKA_FAR_EPS = 0.1;
@@ -574,32 +614,13 @@
         return { gs, gw };
       } catch (err) { return null; }
     }
-    function lkaRange(mod) {
-      const r = mod?.options?.["Range (3-15)"];
-      if (typeof r === 'number' && r >= 3 && r <= 15) return r + 0.1;
-      return 8.1;
-    }
-    function lkaRotationFast(mod) {
-      const rot = mod?.options?.["Rotation"];
-      return Array.isArray(rot) ? rot[0] === 'Fast' : rot === 'Fast';
-    }
+    function lkaRange(mod) { const r = mod?.options?.["Range (3-15)"]; if (typeof r === 'number' && r >= 3 && r <= 15) return r + 0.1; return 8.1; }
+    function lkaRotationFast(mod) { const rot = mod?.options?.["Rotation"]; return Array.isArray(rot) ? rot[0] === 'Fast' : rot === 'Fast'; }
     function lkaThroughWalls(mod) { return mod?.options?.["Through Walls"] === true; }
-    function lkaSpoofDistance(mod) {
-      const d = mod?.options?.["Spoof Distance (0-5)"];
-      if (typeof d === 'number' && d >= 0 && d <= 5) return d;
-      return 0;
-    }
-    function lkaPos3(obj) {
-      if (!obj) return null;
-      if (typeof obj.x === 'number' && typeof obj.y === 'number' && typeof obj.z === 'number') return obj;
-      return obj.position ? lkaPos3(obj.position) : null;
-    }
-    function lkaPlayerPos(p) {
-      return lkaPos3(p && p.position) || lkaPos3(p && p.model) || lkaPos3(p && p.model && p.model.body);
-    }
-    function lkaMobPos(m) {
-      return lkaPos3(m && m.model) || lkaPos3(m && m.body) || lkaPos3(m && m.self) || lkaPos3(m);
-    }
+    function lkaSpoofDistance(mod) { const d = mod?.options?.["Spoof Distance (0-5)"]; if (typeof d === 'number' && d >= 0 && d <= 5) return d; return 0; }
+    function lkaPos3(obj) { if (!obj) return null; if (typeof obj.x === 'number' && typeof obj.y === 'number' && typeof obj.z === 'number') return obj; return obj.position ? lkaPos3(obj.position) : null; }
+    function lkaPlayerPos(p) { return lkaPos3(p && p.position) || lkaPos3(p && p.model) || lkaPos3(p && p.model && p.model.body); }
+    function lkaMobPos(m) { return lkaPos3(m && m.model) || lkaPos3(m && m.body) || lkaPos3(m && m.self) || lkaPos3(m); }
     function lkaMobHitbox(m) {
       try {
         const hd = m && m.mobRawData && m.mobRawData.hitboxData;
@@ -608,68 +629,21 @@
         const h = typeof hd.height === 'number' ? hd.height : 1.8;
         const d = typeof hd.depth === 'number' ? hd.depth : 0.6;
         let minY = 0, maxY = h;
-        try {
-          const mesh = typeof hd.getHitbox === 'function' ? hd.getHitbox() : null;
-          if (mesh && typeof mesh.hitboxMinYOffset === 'number') minY = mesh.hitboxMinYOffset;
-          if (mesh && typeof mesh.hitboxMaxYOffset === 'number') maxY = mesh.hitboxMaxYOffset;
-        } catch (err) {}
+        try { const mesh = typeof hd.getHitbox === 'function' ? hd.getHitbox() : null; if (mesh && typeof mesh.hitboxMinYOffset === 'number') minY = mesh.hitboxMinYOffset; if (mesh && typeof mesh.hitboxMaxYOffset === 'number') maxY = mesh.hitboxMaxYOffset; } catch (err) {}
         return { half: { x: w / 2, y: (maxY - minY) / 2, z: d / 2 }, aimOffset: (minY + maxY) / 2 };
       } catch (err) { return null; }
     }
-    function lkaHalfExtents(m) {
-      const hb = lkaMobHitbox(m);
-      if (hb) return hb.half;
-      const w = typeof m.hitboxWidth === 'number' ? m.hitboxWidth : 0.6;
-      const h = typeof m.hitboxHeight === 'number' ? m.hitboxHeight : 1.8;
-      const d = typeof m.hitboxDepth === 'number' ? m.hitboxDepth : 0.6;
-      return { x: w / 2, y: h / 2, z: d / 2 };
-    }
-    function lkaMobAimYOffset(m) {
-      const hb = lkaMobHitbox(m);
-      if (hb) return hb.aimOffset;
-      const min = m.hitboxMinYOffset;
-      const max = m.hitboxMaxYOffset || m.hitboxHeight;
-      if (typeof min === 'number' && typeof max === 'number') return (min + max) / 2;
-      const h = typeof m.hitboxHeight === 'number' ? m.hitboxHeight : 1.8;
-      return h / 2;
-    }
+    function lkaHalfExtents(m) { const hb = lkaMobHitbox(m); if (hb) return hb.half; const w = typeof m.hitboxWidth === 'number' ? m.hitboxWidth : 0.6; const h = typeof m.hitboxHeight === 'number' ? m.hitboxHeight : 1.8; const d = typeof m.hitboxDepth === 'number' ? m.hitboxDepth : 0.6; return { x: w / 2, y: h / 2, z: d / 2 }; }
+    function lkaMobAimYOffset(m) { const hb = lkaMobHitbox(m); if (hb) return hb.aimOffset; const min = m.hitboxMinYOffset; const max = m.hitboxMaxYOffset || m.hitboxHeight; if (typeof min === 'number' && typeof max === 'number') return (min + max) / 2; const h = typeof m.hitboxHeight === 'number' ? m.hitboxHeight : 1.8; return h / 2; }
     function lkaEye(gw, p, mod) {
       let baseEye = null;
-      try {
-        const comp = p && p.physicsPosComp;
-        const lp = comp && comp.lerpPosTo;
-        if (lp && typeof lp.x === 'number' && typeof lp.y === 'number' && typeof lp.z === 'number') {
-          baseEye = { x: lp.x, y: lp.y + ((p && p.collision && p.collision.height) || 1.8), z: lp.z };
-        }
-      } catch (err) {}
-      if (!baseEye) {
-        try {
-          const cam = gw.threeScene && (gw.threeScene.camera || gw.threeScene.activeCamera);
-          const r = cam && cam.userData && cam.userData.raycastStartV3;
-          if (r && typeof r.x === 'number' && typeof r.y === 'number' && typeof r.z === 'number') {
-            baseEye = { x: r.x, y: r.y, z: r.z };
-          }
-        } catch (err) {}
-      }
-      if (!baseEye) {
-        try {
-          const pos = lkaPos3(p && p.position);
-          if (pos) baseEye = { x: pos.x, y: pos.y + ((p && p.collision && p.collision.height) || 1.8), z: pos.z };
-        } catch (err) {}
-      }
+      try { const comp = p && p.physicsPosComp; const lp = comp && comp.lerpPosTo; if (lp && typeof lp.x === 'number' && typeof lp.y === 'number' && typeof lp.z === 'number') { baseEye = { x: lp.x, y: lp.y + ((p && p.collision && p.collision.height) || 1.8), z: lp.z }; } } catch (err) {}
+      if (!baseEye) { try { const cam = gw.threeScene && (gw.threeScene.camera || gw.threeScene.activeCamera); const r = cam && cam.userData && cam.userData.raycastStartV3; if (r && typeof r.x === 'number' && typeof r.y === 'number' && typeof r.z === 'number') { baseEye = { x: r.x, y: r.y, z: r.z }; } } catch (err) {} }
+      if (!baseEye) { try { const pos = lkaPos3(p && p.position); if (pos) baseEye = { x: pos.x, y: pos.y + ((p && p.collision && p.collision.height) || 1.8), z: pos.z }; } catch (err) {} }
       if (!baseEye) return null;
       const spoofDist = lkaSpoofDistance(mod);
       if (spoofDist > 0) {
-        try {
-          const rot = p && p.rotation;
-          const yaw = (rot && typeof rot.y === 'number') ? rot.y : 0;
-          const pitch = (rot && typeof rot.x === 'number') ? rot.x : 0;
-          const cosPitch = Math.cos(pitch);
-          const dx = -Math.sin(yaw) * cosPitch;
-          const dy = Math.sin(pitch);
-          const dz = -Math.cos(yaw) * cosPitch;
-          return { x: baseEye.x + dx * spoofDist, y: baseEye.y + dy * spoofDist, z: baseEye.z + dz * spoofDist };
-        } catch (err) {}
+        try { const rot = p && p.rotation; const yaw = (rot && typeof rot.y === 'number') ? rot.y : 0; const pitch = (rot && typeof rot.x === 'number') ? rot.x : 0; const cosPitch = Math.cos(pitch); const dx = -Math.sin(yaw) * cosPitch; const dy = Math.sin(pitch); const dz = -Math.cos(yaw) * cosPitch; return { x: baseEye.x + dx * spoofDist, y: baseEye.y + dy * spoofDist, z: baseEye.z + dz * spoofDist }; } catch (err) {}
       }
       return baseEye;
     }
@@ -677,24 +651,15 @@
       let t0 = 0, t1 = Infinity;
       for (let i = 0; i < 3; i++) {
         const a = i === 0 ? 'x' : i === 1 ? 'y' : 'z';
-        const o = dir[a];
-        if (Math.abs(o) < 1e-9) {
-          if (eye[a] < c[a] - half[a] || eye[a] > c[a] + half[a]) return -1;
-        } else {
-          let n = (c[a] - half[a] - eye[a]) / o;
-          let f = (c[a] + half[a] - eye[a]) / o;
-          if (n > f) { const tmp = n; n = f; f = tmp; }
-          if (n > t0) t0 = n;
-          if (f < t1) t1 = f;
-          if (t0 > t1) return -1;
-        }
+        const o2 = dir[a];
+        if (Math.abs(o2) < 1e-9) { if (eye[a] < c[a] - half[a] || eye[a] > c[a] + half[a]) return -1; }
+        else { let n = (c[a] - half[a] - eye[a]) / o2; let f = (c[a] + half[a] - eye[a]) / o2; if (n > f) { const tmp = n; n = f; f = tmp; } if (n > t0) t0 = n; if (f < t1) t1 = f; if (t0 > t1) return -1; }
       }
       return t0 >= 0 ? t0 : 0;
     }
     function lkaShapesFor(def, bid) {
       switch (def.style) {
-        case LKA_STYLE_ARBITARY: case LKA_STYLE_DOOR: case LKA_STYLE_TRAP_DOOR:
-          return (def.geom && def.geom.AABBs) || null;
+        case LKA_STYLE_ARBITARY: case LKA_STYLE_DOOR: case LKA_STYLE_TRAP_DOOR: return (def.geom && def.geom.AABBs) || null;
         case LKA_STYLE_STAIRS: return LKA_STAIRS_AABBS[(bid >> 11) & 63] || null;
         case LKA_STYLE_LADDER: return LKA_LADDER_AABBS[(6144 & bid) >> 11] || null;
         case LKA_STYLE_SLAB: return LKA_SLAB_AABBS[(14336 & bid) >> 11] || null;
@@ -705,17 +670,14 @@
         default: return LKA_STYLE_FULL_AABBS;
       }
     }
-    function lkaRl(e, t, n, r, i, a, o, s, c, box) {
-      let u = e, d = t, f = n, p = 0;
+    function lkaRl(e, t, n, r, i, a2, o2, s, c2, box) {
+      let u = e, d = t, f = n, p2 = 0;
       if (!(e >= box.min[r] && e <= box.max[r])) {
         const q = Math.abs(e - box.min[r]), w = Math.abs(e - box.max[r]);
-        p = Math.abs(Math.min(q, w) / o);
-        u += o * p; d += s * p; f += c * p;
+        p2 = Math.abs(Math.min(q, w) / o2);
+        u += o2 * p2; d += s * p2; f += c2 * p2;
       }
-      return (u >= box.min[r] && u <= box.max[r]) &&
-             (d >= box.min[i] && d <= box.max[i]) &&
-             (f >= box.min[a] && f <= box.max[a])
-        ? { position: [u, d, f], ratio: p } : false;
+      return (u >= box.min[r] && u <= box.max[r]) && (d >= box.min[i] && d <= box.max[i]) && (f >= box.min[a2] && f <= box.max[a2]) ? { position: [u, d, f], ratio: p2 } : false;
     }
     function lkaLl(box, px, py, pz, dx, dy, dz, sx, sy, sz) {
       if (lkaRl(py, px, pz, 'y', 'x', 'z', dy, dx, dz, box)) return true;
@@ -731,53 +693,42 @@
         const len = Math.sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
         if (len < 1e-9) return false;
         const ox = dir.x / len, oy = dir.y / len, oz = dir.z / len;
-        let d = Math.floor(eye.x), f = Math.floor(eye.y), p = Math.floor(eye.z);
+        let d = Math.floor(eye.x), f = Math.floor(eye.y), p2 = Math.floor(eye.z);
         const mx = ox > 0 ? 1 : -1, my = oy > 0 ? 1 : -1, mz = oz > 0 ? 1 : -1;
         const ax = Math.abs(1 / ox), ay = Math.abs(1 / oy), az = Math.abs(1 / oz);
         let tMaxX = ax < 1 / 0 ? ax * (mx > 0 ? d + 1 - eye.x : eye.x - d) : 1 / 0;
         let tMaxY = ay < 1 / 0 ? ay * (my > 0 ? f + 1 - eye.y : eye.y - f) : 1 / 0;
-        let tMaxZ = az < 1 / 0 ? az * (mz > 0 ? p + 1 - eye.z : eye.z - p) : 1 / 0;
+        let tMaxZ = az < 1 / 0 ? az * (mz > 0 ? p2 + 1 - eye.z : eye.z - p2) : 1 / 0;
         let t = 0, guard = 0;
         while (t <= far && guard < LKA_OCC_GUARD) {
           if (t > 0.0001) {
-            const bid = cm.getBlock(d, f, p);
+            const bid = cm.getBlock(d, f, p2);
             if (bid && defs[bid]) {
               const def = defs[bid];
-              if (def.style !== LKA_STYLE_INVIS_CUBE && def.style !== LKA_STYLE_FLUID &&
-                  (allBlocks === true || !def.physTransp)) {
+              if (def.style !== LKA_STYLE_INVIS_CUBE && def.style !== LKA_STYLE_FLUID && (allBlocks === true || !def.physTransp)) {
                 if (def.style === LKA_STYLE_CUBE) return true;
                 const shapes = lkaShapesFor(def, bid);
                 if (shapes) {
                   const px = eye.x + t * ox, py = eye.y + t * oy, pz = eye.z + t * oz;
                   for (let si = 0; si < shapes.length; si++) {
-                    const s = shapes[si];
-                    if (!s) continue;
+                    const s = shapes[si]; if (!s) continue;
                     const box = lkaOccBox;
-                    box.min.x = d + s[0]; box.min.y = f + s[1]; box.min.z = p + s[2];
-                    box.max.x = d + s[3]; box.max.y = f + s[4]; box.max.z = p + s[5];
+                    box.min.x = d + s[0]; box.min.y = f + s[1]; box.min.z = p2 + s[2];
+                    box.max.x = d + s[3]; box.max.y = f + s[4]; box.max.z = p2 + s[5];
                     if (lkaLl(box, px, py, pz, ox, oy, oz, mx, my, mz)) return true;
                   }
                 }
               }
             }
           }
-          if (tMaxX < tMaxY) {
-            if (tMaxX < tMaxZ) { d += mx; t = tMaxX; tMaxX += ax; }
-            else { p += mz; t = tMaxZ; tMaxZ += az; }
-          } else {
-            if (tMaxY < tMaxZ) { f += my; t = tMaxY; tMaxY += ay; }
-            else { p += mz; t = tMaxZ; tMaxZ += az; }
-          }
+          if (tMaxX < tMaxY) { if (tMaxX < tMaxZ) { d += mx; t = tMaxX; tMaxX += ax; } else { p2 += mz; t = tMaxZ; tMaxZ += az; } }
+          else { if (tMaxY < tMaxZ) { f += my; t = tMaxY; tMaxY += ay; } else { p2 += mz; t = tMaxZ; tMaxZ += az; } }
           guard++;
         }
       } catch (err) {}
       return false;
     }
-    function lkaBoxPre(eye, center, half, reach) {
-      return Math.abs(center.x - eye.x) <= reach + half.x + LKA_RANGE_EPS &&
-             Math.abs(center.y - eye.y) <= reach + half.y + LKA_RANGE_EPS &&
-             Math.abs(center.z - eye.z) <= reach + half.z + LKA_RANGE_EPS;
-    }
+    function lkaBoxPre(eye, center, half, reach) { return Math.abs(center.x - eye.x) <= reach + half.x + LKA_RANGE_EPS && Math.abs(center.y - eye.y) <= reach + half.y + LKA_RANGE_EPS && Math.abs(center.z - eye.z) <= reach + half.z + LKA_RANGE_EPS; }
     function lkaRank(gw, eye, cand, reach, mod) {
       const c = cand.center;
       const ccx = c.x - eye.x, ccy = c.y - eye.y, ccz = c.z - eye.z;
@@ -809,24 +760,21 @@
       try {
         if (mod.options["Target Players"] !== false && gw.server.players && gw.server.players.forEach) {
           const selfId = gw.player.sessionId;
-          gw.server.players.forEach(function (p, sid) {
-            if (sid === selfId || !p || p.isAlive === false) return;
-            const pos = lkaPlayerPos(p);
-            if (!pos) return;
+          gw.server.players.forEach(function (p2, sid) {
+            if (sid === selfId || !p2 || p2.isAlive === false) return;
+            const pos = lkaPlayerPos(p2); if (!pos) return;
             const half = LKA_PLAYER_HALF;
             const center = { x: pos.x, y: pos.y + half.y, z: pos.z };
             const aim = { x: pos.x, y: center.y + half.y * LKA_AIM_UP, z: pos.z };
             if (!lkaBoxPre(eye, center, half, reach)) return;
             const r = lkaRank(gw, eye, { center, half, aim, kind: 'player' }, reach, mod);
-            if (r && r.far < bestFar) { bestFar = r.far; best = { kind: 'player', id: sid, ref: p, center, half, aim: r.aim }; }
+            if (r && r.far < bestFar) { bestFar = r.far; best = { kind: 'player', id: sid, ref: p2, center, half, aim: r.aim }; }
           });
         }
-        if (mod.options["Target Mobs"] !== false && gw.chunkManager && gw.chunkManager.mobsManagerSystem &&
-            gw.chunkManager.mobsManagerSystem.allMobs && gw.chunkManager.mobsManagerSystem.allMobs.forEach) {
+        if (mod.options["Target Mobs"] !== false && gw.chunkManager && gw.chunkManager.mobsManagerSystem && gw.chunkManager.mobsManagerSystem.allMobs && gw.chunkManager.mobsManagerSystem.allMobs.forEach) {
           gw.chunkManager.mobsManagerSystem.allMobs.forEach(function (m, id) {
             if (!m || m.isDying) return;
-            const pos = lkaMobPos(m);
-            if (!pos) return;
+            const pos = lkaMobPos(m); if (!pos) return;
             const half = lkaHalfExtents(m);
             const center = { x: pos.x, y: pos.y + lkaMobAimYOffset(m), z: pos.z };
             const aim = { x: pos.x, y: center.y + half.y * LKA_AIM_UP, z: pos.z };
@@ -841,58 +789,44 @@
     function lkaTargetGeo(ctx, t) {
       try {
         if (t.kind === 'player') {
-          const p = ctx.gw.server.players && ctx.gw.server.players.get(t.id);
-          if (!p || p.isAlive === false) return null;
-          const pos = lkaPlayerPos(p);
-          if (!pos) return null;
+          const p2 = ctx.gw.server.players && ctx.gw.server.players.get(t.id);
+          if (!p2 || p2.isAlive === false) return null;
+          const pos = lkaPlayerPos(p2); if (!pos) return null;
           const half = LKA_PLAYER_HALF;
           const center = { x: pos.x, y: pos.y + half.y, z: pos.z };
           const aim = { x: pos.x, y: center.y + half.y * LKA_AIM_UP, z: pos.z };
-          return { center, aim, half, ref: p };
+          return { center, aim, half, ref: p2 };
         }
         const mobs = ctx.gw.chunkManager && ctx.gw.chunkManager.mobsManagerSystem && ctx.gw.chunkManager.mobsManagerSystem.allMobs;
         const m = mobs && mobs.get(t.id);
         if (!m || m.isDying) return null;
-        const pos = lkaMobPos(m);
-        if (!pos) return null;
+        const pos = lkaMobPos(m); if (!pos) return null;
         const half = lkaHalfExtents(m);
         const center = { x: pos.x, y: pos.y + lkaMobAimYOffset(m), z: pos.z };
         const aim = { x: pos.x, y: center.y + half.y * LKA_AIM_UP, z: pos.z };
         return { center, aim, half, ref: m };
       } catch (err) { return null; }
     }
-    function lkaNormYaw(y) {
-      const r = y % (2 * Math.PI);
-      return r < 0 ? r + 2 * Math.PI : r;
-    }
-    function lkaShortArc(a) {
-      return (((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-    }
-    function lkaFace(gw, p, yaw, pitch, st) {
+    function lkaNormYaw(y) { const r = y % (2 * Math.PI); return r < 0 ? r + 2 * Math.PI : r; }
+    function lkaShortArc(a2) { return (((a2 + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; }
+    function lkaFace(gw, p2, yaw, pitch, st) {
       try {
         const targetYaw = lkaNormYaw(yaw);
         const clampedPitch = Math.max(-LKA_PITCH_MAX, Math.min(LKA_PITCH_MAX, pitch));
-        const realYaw = p && p.rotation ? lkaNormYaw(p.rotation.y) : targetYaw;
-        const realPitch = p && p.rotation ? p.rotation.x : clampedPitch;
+        const realYaw = p2 && p2.rotation ? lkaNormYaw(p2.rotation.y) : targetYaw;
+        const realPitch = p2 && p2.rotation ? p2.rotation.x : clampedPitch;
         const realYawMoved = st.lkaFaceRealYaw !== null && Math.abs(lkaShortArc(realYaw - st.lkaFaceRealYaw)) > LKA_FACE_REAL_EPS;
         const realPitchMoved = st.lkaFaceRealPitch !== null && Math.abs(realPitch - st.lkaFaceRealPitch) > LKA_FACE_REAL_EPS;
         const realMoved = realYawMoved || realPitchMoved;
         const facingLost = realMoved && st.lkaFaceYaw !== null && Math.abs(lkaShortArc(realYaw - st.lkaFaceYaw)) > LKA_FACE_EPS;
         const pitchLost = realMoved && st.lkaFacePitch !== null && Math.abs(realPitch - st.lkaFacePitch) > LKA_FACE_EPS;
-        const need = st.lkaFaceYaw === null || facingLost || pitchLost ||
-                     Math.abs(lkaShortArc(targetYaw - st.lkaFaceYaw)) > LKA_FACE_EPS ||
-                     Math.abs(clampedPitch - st.lkaFacePitch) > LKA_FACE_EPS;
+        const need = st.lkaFaceYaw === null || facingLost || pitchLost || Math.abs(lkaShortArc(targetYaw - st.lkaFaceYaw)) > LKA_FACE_EPS || Math.abs(clampedPitch - st.lkaFacePitch) > LKA_FACE_EPS;
         if (!need) return;
         gw.server.sendData(1, { r: [Number(clampedPitch.toFixed(3)), Number(targetYaw.toFixed(3))] });
-        st.lkaFaceYaw = targetYaw;
-        st.lkaFacePitch = clampedPitch;
-        st.lkaFaceRealYaw = realYaw;
-        st.lkaFaceRealPitch = realPitch;
+        st.lkaFaceYaw = targetYaw; st.lkaFacePitch = clampedPitch; st.lkaFaceRealYaw = realYaw; st.lkaFaceRealPitch = realPitch;
       } catch (err) {}
     }
-    function lkaClearVis(st) {
-      st.lkaVisYaw = null; st.lkaVisPitch = null; st.lkaVisCur = null; st.lkaVisMiss = 0;
-    }
+    function lkaClearVis(st) { st.lkaVisYaw = null; st.lkaVisPitch = null; st.lkaVisCur = null; st.lkaVisMiss = 0; }
     function lkaThirdPersonFrame(sys, st) {
       if (st.lkaVisYaw === null || !sys || !sys.model) return;
       const m = sys.model;
@@ -902,9 +836,7 @@
       else st.lkaVisCur = lkaNormYaw(st.lkaVisCur + d * LKA_VIS_TURN);
       m.rotation.y = st.lkaVisCur;
       const head = sys.headObj3D;
-      if (head && st.lkaVisPitch !== null) {
-        head.rotation.x = Math.max(LKA_VIS_HEAD_MIN, Math.min(LKA_VIS_HEAD_MAX, st.lkaVisPitch));
-      }
+      if (head && st.lkaVisPitch !== null) { head.rotation.x = Math.max(LKA_VIS_HEAD_MIN, Math.min(LKA_VIS_HEAD_MAX, st.lkaVisPitch)); }
     }
     function lkaWrapThirdPerson(gw, st) {
       try {
@@ -912,37 +844,21 @@
         if (!systems || !Array.isArray(systems)) return null;
         for (let i = 0; i < systems.length; i++) {
           const s = systems[i];
-          if (s && s.gameWorld === gw && s.execute && typeof s.execute === 'function' &&
-              /PLAYER_ROTATION_SPEED_MULTIPLIER/.test(s.execute.toString())) {
+          if (s && s.gameWorld === gw && s.execute && typeof s.execute === 'function' && /PLAYER_ROTATION_SPEED_MULTIPLIER/.test(s.execute.toString())) {
             if (s.execute.name === 'lkaThirdWrappedExecute') { st.lkaThirdSys = s; return s; }
-            const orig = s.execute;
-            const sys = s;
-            sys.execute = function lkaThirdWrappedExecute() {
-              const r = orig.apply(this, arguments);
-              try { lkaThirdPersonFrame(this, st); } catch (err) {}
-              return r;
-            };
-            st.lkaThirdSys = sys;
-            st.lkaThirdOrigExec = orig;
-            return sys;
+            const orig = s.execute; const sys = s;
+            sys.execute = function lkaThirdWrappedExecute() { const r = orig.apply(this, arguments); try { lkaThirdPersonFrame(this, st); } catch (err) {} return r; };
+            st.lkaThirdSys = sys; st.lkaThirdOrigExec = orig; return sys;
           }
         }
         return null;
       } catch (err) { return null; }
     }
     function lkaUnwrapThirdPerson(st) {
-      try {
-        if (st.lkaThirdSys && st.lkaThirdOrigExec && st.lkaThirdSys.execute &&
-            st.lkaThirdSys.execute.name === 'lkaThirdWrappedExecute') {
-          st.lkaThirdSys.execute = st.lkaThirdOrigExec;
-        }
-      } catch (err) {}
+      try { if (st.lkaThirdSys && st.lkaThirdOrigExec && st.lkaThirdSys.execute && st.lkaThirdSys.execute.name === 'lkaThirdWrappedExecute') { st.lkaThirdSys.execute = st.lkaThirdOrigExec; } } catch (err) {}
       st.lkaThirdSys = null; st.lkaThirdOrigExec = null;
     }
-    function lkaEnsureThirdPerson(gw, st, mod) {
-      if (!mod.isEnabled || !gw) { lkaUnwrapThirdPerson(st); return; }
-      if (!lkaWrapThirdPerson(gw, st)) lkaUnwrapThirdPerson(st);
-    }
+    function lkaEnsureThirdPerson(gw, st, mod) { if (!mod.isEnabled || !gw) { lkaUnwrapThirdPerson(st); return; } if (!lkaWrapThirdPerson(gw, st)) lkaUnwrapThirdPerson(st); }
     function lkaFindSender(gw, st) {
       try {
         if (st.lkaSender && st.lkaSenderGw === gw && st.lkaSender.physDataToSend) return st.lkaSender;
@@ -950,10 +866,7 @@
         if (!systems || !Array.isArray(systems)) return null;
         for (let i = 0; i < systems.length; i++) {
           const s = systems[i];
-          if (s && s.server && s.server.sendData && Array.isArray(s.physDataToSend) &&
-              typeof s.accumulator === 'number' && typeof s.prevLeftMB === 'boolean') {
-            st.lkaSender = s; st.lkaSenderGw = gw; return s;
-          }
+          if (s && s.server && s.server.sendData && Array.isArray(s.physDataToSend) && typeof s.accumulator === 'number' && typeof s.prevLeftMB === 'boolean') { st.lkaSender = s; st.lkaSenderGw = gw; return s; }
         }
         return null;
       } catch (err) { return null; }
@@ -961,10 +874,8 @@
     function lkaSwing(gw, st) {
       try {
         if (gw.eventEmitter && typeof gw.eventEmitter.emit === 'function') gw.eventEmitter.emit(409);
-        const sender = lkaFindSender(gw, st);
-        if (!sender) return false;
-        gw.server.sendData(1, { l: 1 });
-        st.lkaSwingGw = gw;
+        const sender = lkaFindSender(gw, st); if (!sender) return false;
+        gw.server.sendData(1, { l: 1 }); st.lkaSwingGw = gw;
         if (st.lkaSwingTimer) { clearTimeout(st.lkaSwingTimer); st.lkaSwingTimer = null; }
         st.lkaSwingTimer = setTimeout(() => lkaSwingRelease(st), LKA_SWING_RELEASE_MS);
         return true;
@@ -972,32 +883,19 @@
     }
     function lkaSwingRelease(st) {
       if (st.lkaSwingTimer) { clearTimeout(st.lkaSwingTimer); st.lkaSwingTimer = null; }
-      const gw = st.lkaSwingGw;
-      st.lkaSwingGw = null;
-      try {
-        if (!gw || !gw.server || typeof gw.server.sendData !== 'function') return;
-        if (gw.player && gw.player.inputs && gw.player.inputs.leftMB === true) return;
-        gw.server.sendData(1, { l: 0 });
-      } catch (err) {}
+      const gw = st.lkaSwingGw; st.lkaSwingGw = null;
+      try { if (!gw || !gw.server || typeof gw.server.sendData !== 'function') return; if (gw.player && gw.player.inputs && gw.player.inputs.leftMB === true) return; gw.server.sendData(1, { l: 0 }); } catch (err) {}
     }
     function lkaSendHit(ctx, target, eye, dir, far) {
       try {
-        const gw = ctx.gw;
-        const t = Number(gw.time && gw.time.localServerTimeMs) || 0;
-        const s = t - 130;
-        if (target.kind === 'player') {
-          gw.server.sendData(13, [s, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, far, target.id]);
-        } else {
-          const m = target.ref;
-          const rotY = m && m.model && typeof m.model.rotation.y === 'number' ? m.model.rotation.y : 0;
-          gw.server.sendData(522, [eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, s, Number(target.id), rotY]);
-        }
+        const gw = ctx.gw; const t = Number(gw.time && gw.time.localServerTimeMs) || 0; const s = t - 130;
+        if (target.kind === 'player') { gw.server.sendData(13, [s, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, far, target.id]); }
+        else { const m = target.ref; const rotY = m && m.model && typeof m.model.rotation.y === 'number' ? m.model.rotation.y : 0; gw.server.sendData(522, [eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, s, Number(target.id), rotY]); }
       } catch (err) {}
     }
     function lkaStep(ctx, mod, st) {
-      const gw = ctx.gw;
-      const p = gw.player;
-      const eye = lkaEye(gw, p, mod);
+      const gw = ctx.gw; const p2 = gw.player;
+      const eye = lkaEye(gw, p2, mod);
       if (!eye) { if (++st.lkaVisMiss > LKA_VIS_HOLD_TICKS) lkaClearVis(st); return; }
       const reach = lkaRange(mod);
       if (!lkaRotationFast(mod)) lkaClearVis(st);
@@ -1007,22 +905,16 @@
         if (kindOn) {
           const geo = lkaTargetGeo(ctx, st.lkaTarget);
           const r = geo && lkaRank(gw, eye, { center: geo.center, half: geo.half, aim: geo.aim, kind: st.lkaTarget.kind }, reach, mod);
-          if (r) {
-            st.lkaTargetMiss = 0;
-            target = { kind: st.lkaTarget.kind, id: st.lkaTarget.id, ref: geo.ref, center: geo.center, half: geo.half, aim: r.aim };
-          } else if (geo) {
+          if (r) { st.lkaTargetMiss = 0; target = { kind: st.lkaTarget.kind, id: st.lkaTarget.id, ref: geo.ref, center: geo.center, half: geo.half, aim: r.aim }; }
+          else if (geo) {
             if (++st.lkaTargetMiss <= LKA_TARGET_HOLD_TICKS) {
               if (lkaRotationFast(mod)) {
                 const hx = geo.center.x - eye.x, hy = geo.center.y - eye.y, hz = geo.center.z - eye.z;
                 const hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
-                if (hl > 1e-9) {
-                  st.lkaVisYaw = lkaNormYaw(Math.atan2(-hx, -hz));
-                  st.lkaVisPitch = Math.asin(Math.max(-1, Math.min(1, hy / hl)));
-                  st.lkaVisMiss = 0;
-                }
+                if (hl > 1e-9) { st.lkaVisYaw = lkaNormYaw(Math.atan2(-hx, -hz)); st.lkaVisPitch = Math.asin(Math.max(-1, Math.min(1, hy / hl))); st.lkaVisMiss = 0; }
                 const gx = geo.aim.x - eye.x, gy = geo.aim.y - eye.y, gz = geo.aim.z - eye.z;
                 const gl = Math.sqrt(gx * gx + gy * gy + gz * gz);
-                if (gl > 1e-9) lkaFace(gw, p, Math.atan2(-gx, -gz), Math.asin(Math.max(-1, Math.min(1, gy / gl))), st);
+                if (gl > 1e-9) lkaFace(gw, p2, Math.atan2(-gx, -gz), Math.asin(Math.max(-1, Math.min(1, gy / gl))), st);
               }
               return;
             }
@@ -1032,322 +924,153 @@
       }
       if (!target) {
         const picked = lkaPickTarget(ctx, eye, reach, mod);
-        if (!picked) {
-          st.lkaTarget = null;
-          if (++st.lkaVisMiss > LKA_VIS_HOLD_TICKS) lkaClearVis(st);
-          return;
-        }
-        st.lkaTarget = { kind: picked.kind, id: picked.id };
-        st.lkaTargetMiss = 0;
-        target = picked;
+        if (!picked) { st.lkaTarget = null; if (++st.lkaVisMiss > LKA_VIS_HOLD_TICKS) lkaClearVis(st); return; }
+        st.lkaTarget = { kind: picked.kind, id: picked.id }; st.lkaTargetMiss = 0; target = picked;
       }
-      const c = target.center;
-      const a = target.aim || c;
+      const c = target.center; const a2 = target.aim || c;
       const ccx = c.x - eye.x, ccy = c.y - eye.y, ccz = c.z - eye.z;
       const cLen = Math.sqrt(ccx * ccx + ccy * ccy + ccz * ccz);
-      const dx = a.x - eye.x, dy = a.y - eye.y, dz = a.z - eye.z;
+      const dx = a2.x - eye.x, dy = a2.y - eye.y, dz = a2.z - eye.z;
       const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
       let dir, far;
       if (cLen < LKA_OVERLAP_EPS) {
-        const ry = p.rotation ? p.rotation.y : 0;
-        dir = { x: -Math.sin(ry), y: 0, z: -Math.cos(ry) };
-        far = LKA_OVERLAP_FAR;
-        if (lkaRotationFast(mod)) {
-          st.lkaVisYaw = lkaNormYaw(Math.atan2(-ccx, -ccz));
-          st.lkaVisPitch = Math.asin(Math.max(-1, Math.min(1, ccy / Math.max(cLen, 1e-6))));
-          st.lkaVisMiss = 0;
-        }
+        const ry = p2.rotation ? p2.rotation.y : 0;
+        dir = { x: -Math.sin(ry), y: 0, z: -Math.cos(ry) }; far = LKA_OVERLAP_FAR;
+        if (lkaRotationFast(mod)) { st.lkaVisYaw = lkaNormYaw(Math.atan2(-ccx, -ccz)); st.lkaVisPitch = Math.asin(Math.max(-1, Math.min(1, ccy / Math.max(cLen, 1e-6)))); st.lkaVisMiss = 0; }
       } else {
         dir = { x: dx / len, y: dy / len, z: dz / len };
-        if (lkaRotationFast(mod)) {
-          const aimYaw = Math.atan2(-dx, -dz);
-          const aimPitch = Math.asin(dy / len);
-          lkaFace(gw, p, aimYaw, aimPitch, st);
-          st.lkaVisYaw = lkaNormYaw(aimYaw);
-          st.lkaVisPitch = aimPitch;
-          st.lkaVisMiss = 0;
-        }
+        if (lkaRotationFast(mod)) { const aimYaw = Math.atan2(-dx, -dz); const aimPitch = Math.asin(dy / len); lkaFace(gw, p2, aimYaw, aimPitch, st); st.lkaVisYaw = lkaNormYaw(aimYaw); st.lkaVisPitch = aimPitch; st.lkaVisMiss = 0; }
         const entry = lkaEntry(eye, c, target.half, dir);
         if (entry < 0) return;
         far = (eye.y > c.y + target.half.y || dy > LKA_AIM_STEEP_UP) ? Math.max(len, LKA_FAR_EPS) : Math.max(entry, LKA_FAR_EPS);
       }
-      lkaSwing(gw, st);
-      lkaSendHit(ctx, target, eye, dir, far);
+      lkaSwing(gw, st); lkaSendHit(ctx, target, eye, dir, far);
     }
 
     var ModKillaura = class extends a {
       constructor() {
-        super("Killaura", "Combat", {
-          "Range (3-15)": 8,
-          "Rotation": ["None", "Fast"],
-          "Target Players": true,
-          "Target Mobs": true,
-          "Through Walls": false,
-          "Spoof Distance (0-5)": 0
-        });
-        this._st = {
-          lkaTarget: null, lkaTargetMiss: 0,
-          lkaFaceYaw: null, lkaFacePitch: null, lkaFaceRealYaw: null, lkaFaceRealPitch: null,
-          lkaThirdSys: null, lkaThirdOrigExec: null, lkaThirdTick: 0,
-          lkaSender: null, lkaSenderGw: null,
-          lkaSwingTimer: null, lkaSwingGw: null,
-          lkaVisYaw: null, lkaVisPitch: null, lkaVisCur: null, lkaVisMiss: 0
-        };
-        this._lastTick = 0;
-        this._nextDelay = LKA_TICK_BASE_MS;
+        super("Killaura", "Combat", { "Range (3-15)": 8, "Rotation": ["None", "Fast"], "Target Players": true, "Target Mobs": true, "Through Walls": false, "Spoof Distance (0-5)": 0 });
+        this._st = { lkaTarget: null, lkaTargetMiss: 0, lkaFaceYaw: null, lkaFacePitch: null, lkaFaceRealYaw: null, lkaFaceRealPitch: null, lkaThirdSys: null, lkaThirdOrigExec: null, lkaThirdTick: 0, lkaSender: null, lkaSenderGw: null, lkaSwingTimer: null, lkaSwingGw: null, lkaVisYaw: null, lkaVisPitch: null, lkaVisCur: null, lkaVisMiss: 0 };
+        this._lastTick = 0; this._nextDelay = LKA_TICK_BASE_MS;
       }
-      _rollDelay() {
-        this._nextDelay = LKA_TICK_BASE_MS + Math.floor(Math.random() * (LKA_TICK_JITTER_MS + 1));
-      }
-      onEnable() {
-        const st = this._st;
-        st.lkaTarget = null; st.lkaTargetMiss = 0;
-        st.lkaFaceYaw = null; st.lkaFacePitch = null;
-        st.lkaFaceRealPitch = null; st.lkaThirdTick = 0;
-        this._lastTick = 0;
-        this._rollDelay();
-      }
+      _rollDelay() { this._nextDelay = LKA_TICK_BASE_MS + Math.floor(Math.random() * (LKA_TICK_JITTER_MS + 1)); }
+      onEnable() { const st = this._st; st.lkaTarget = null; st.lkaTargetMiss = 0; st.lkaFaceYaw = null; st.lkaFacePitch = null; st.lkaFaceRealPitch = null; st.lkaThirdTick = 0; this._lastTick = 0; this._rollDelay(); }
       onDisable() {
         const st = this._st;
-        if (st.lkaSwingTimer) {
-          clearTimeout(st.lkaSwingTimer); st.lkaSwingTimer = null;
-          try {
-            if (st.lkaSwingGw && st.lkaSwingGw.server && typeof st.lkaSwingGw.server.sendData === 'function') {
-              st.lkaSwingGw.server.sendData(1, { l: 0 });
-            }
-          } catch (err) {}
-        }
-        st.lkaSwingGw = null; st.lkaTarget = null; st.lkaTargetMiss = 0;
-        st.lkaFaceYaw = null; st.lkaFacePitch = null;
-        st.lkaFaceRealYaw = null; st.lkaFaceRealPitch = null;
-        lkaClearVis(st);
-        lkaUnwrapThirdPerson(st);
-        st.lkaSender = null; st.lkaSenderGw = null;
+        if (st.lkaSwingTimer) { clearTimeout(st.lkaSwingTimer); st.lkaSwingTimer = null; try { if (st.lkaSwingGw && st.lkaSwingGw.server && typeof st.lkaSwingGw.server.sendData === 'function') { st.lkaSwingGw.server.sendData(1, { l: 0 }); } } catch (err) {} }
+        st.lkaSwingGw = null; st.lkaTarget = null; st.lkaTargetMiss = 0; st.lkaFaceYaw = null; st.lkaFacePitch = null; st.lkaFaceRealYaw = null; st.lkaFaceRealPitch = null; lkaClearVis(st); lkaUnwrapThirdPerson(st); st.lkaSender = null; st.lkaSenderGw = null;
       }
       onRender() {
         if (!this.isEnabled) return;
         if (window.NIMBYS?.moduleManager?.modules?.ClickGUI?.isOpen) return;
         const now = performance.now();
         if (now - this._lastTick < this._nextDelay) return;
-        this._lastTick = now;
-        this._rollDelay();
-        const ctx = lkaGetCtx();
-        if (!ctx) return;
+        this._lastTick = now; this._rollDelay();
+        const ctx = lkaGetCtx(); if (!ctx) return;
         const st = this._st;
         if ((st.lkaThirdTick % LKA_THIRD_SCAN_TICKS) === 0) lkaEnsureThirdPerson(ctx.gw, st, this);
         st.lkaThirdTick++;
-        const p = ctx.gw.player;
-        if (!p || p.isAlive === false) return;
+        const p2 = ctx.gw.player;
+        if (!p2 || p2.isAlive === false) return;
         if (ctx.gs.layoutState !== 0) return;
-        if (p.inputs && p.inputs.leftMB) return;
+        if (p2.inputs && p2.inputs.leftMB) return;
         lkaStep(ctx, this, st);
       }
     };
 
-    // ================== GUN MODIFIER (旧来の武器改変) ==================
-    var ModGunModifier = class extends a { 
-        constructor() { 
-            super("GunModifier", "Combat", { 
-                Spread: 0.5, 
-                "Bullets per shot": 100, 
-                "Firerate (ms)": 1, 
-                "Bullet distance": 1000, 
-                "Reload Time": 1, 
-                Recoil: false 
-            }); 
-        } 
-        get gunSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?.bulletsSystem); } 
-        onEnable() { 
-            let e = this.gunSystem.playerShooter.currPlayerWeaponSpec; 
-            e.bulletsPerShot = this.options["Bullets per shot"]; 
-            e.firerateMs = this.options["Firerate (ms)"]; 
-            e.distance = this.options["Bullet distance"]; 
-            e.startSpread = this.options.Spread; 
-            e.reloadTimeMs = this.options["Reload Time"]; 
-            if (!this.options.Recoil) { e.recoilAttackY = 0; e.recoilAttackX = 0; } 
-        } 
+    var ModGunModifier = class extends a {
+        constructor() { super("GunModifier", "Combat", { Spread: 0.5, "Bullets per shot": 100, "Firerate (ms)": 1, "Bullet distance": 1000, "Reload Time": 1, Recoil: false }); }
+        get gunSystem() { const gw = o?.gameWorld; if (!gw?.systemsManager?.activeSystems) return null; return gw.systemsManager.activeSystems.find(e => e?.bulletsSystem) || null; }
+        onEnable() {
+            const sys = this.gunSystem; if (!sys?.playerShooter?.currPlayerWeaponSpec) return;
+            const e = sys.playerShooter.currPlayerWeaponSpec;
+            e.bulletsPerShot = this.options["Bullets per shot"];
+            e.firerateMs = this.options["Firerate (ms)"];
+            e.distance = this.options["Bullet distance"];
+            e.startSpread = this.options.Spread;
+            e.reloadTimeMs = this.options["Reload Time"];
+            if (!this.options.Recoil) { e.recoilAttackY = 0; e.recoilAttackX = 0; }
+        }
     };
 
-    // ================== GUN TWEAKS (Minehack武器改変) ==================
     var ModGunTweaks = class extends a {
-        constructor() {
-            super("GunTweaks", "Combat", {
-                "Auto Fire": true,
-                "Firerate (ms)": 15,
-                "Reload Time (ms)": 1,
-                "Scope Time (sec)": 0.01,
-                "Bullet Distance": 9999,
-                "Recoil": 0.0001,
-                "Spread": 0.000001,
-                "Swap Time (ms)": 1
-            });
-            this._interval = null;
-        }
+        constructor() { super("GunTweaks", "Combat", { "Auto Fire": true, "Firerate (ms)": 15, "Reload Time (ms)": 1, "Scope Time (sec)": 0.01, "Bullet Distance": 9999, "Recoil": 0.0001, "Spread": 0.000001, "Swap Time (ms)": 1 }); this._interval = null; }
         get gw() { return o?.gameWorld; }
-        _buildWeaponMod() {
-            return {
-                isAuto: this.options["Auto Fire"] === true || this.options["Auto Fire"] === "true",
-                firerateMs: Number(this.options["Firerate (ms)"]) || 15,
-                lastShootFirerateMs: Number(this.options["Firerate (ms)"]) || 15,
-                timeToScopeSec: Number(this.options["Scope Time (sec)"]) || 0.01,
-                reloadTimeMs: Number(this.options["Reload Time (ms)"]) || 1,
-                currAmmo: 30,
-                distance: Number(this.options["Bullet Distance"]) || 9999,
-                recoilDecayRatio: 999,
-                recoilMax: 0.000001,
-                maxCrouchSpread: Number(this.options["Spread"]) || 0.000001,
-                maxStandSpread: Number(this.options["Spread"]) || 0.000001,
-                maxJumpInaccuracy: Number(this.options["Spread"]) || 0.000001,
-                maxMoveInaccuracy: Number(this.options["Spread"]) || 0.000001,
-                knifeLongAttackDelayMs: 10,
-                knifeLongAttackFirerateMs: 15,
-                recoilAttackX: Number(this.options["Recoil"]) || 0.0001,
-                recoilAttackY: Number(this.options["Recoil"]) || 0.0001,
-                secondAttackDistance: 9999,
-                swapTimeMs: Number(this.options["Swap Time (ms)"]) || 1
-            };
-        }
+        _buildWeaponMod() { return { isAuto: this.options["Auto Fire"] === true || this.options["Auto Fire"] === "true", firerateMs: Number(this.options["Firerate (ms)"]) || 15, lastShootFirerateMs: Number(this.options["Firerate (ms)"]) || 15, timeToScopeSec: Number(this.options["Scope Time (sec)"]) || 0.01, reloadTimeMs: Number(this.options["Reload Time (ms)"]) || 1, currAmmo: 30, distance: Number(this.options["Bullet Distance"]) || 9999, recoilDecayRatio: 999, recoilMax: 0.000001, maxCrouchSpread: Number(this.options["Spread"]) || 0.000001, maxStandSpread: Number(this.options["Spread"]) || 0.000001, maxJumpInaccuracy: Number(this.options["Spread"]) || 0.000001, maxMoveInaccuracy: Number(this.options["Spread"]) || 0.000001, knifeLongAttackDelayMs: 10, knifeLongAttackFirerateMs: 15, recoilAttackX: Number(this.options["Recoil"]) || 0.0001, recoilAttackY: Number(this.options["Recoil"]) || 0.0001, secondAttackDistance: 9999, swapTimeMs: Number(this.options["Swap Time (ms)"]) || 1 }; }
         _apply() {
-            const gw = this.gw;
-            if (!gw?.systemsManager?.activeSystems) return;
+            const gw = this.gw; if (!gw?.systemsManager?.activeSystems) return;
             const mod = this._buildWeaponMod();
             gw.systemsManager.activeSystems.forEach(sys => {
                 if (!sys) return;
                 if (sys.far !== undefined) sys.far = 9999;
-                if (sys.playerShooter?.currPlayerWeapon) {
-                    Object.assign(sys.playerShooter.currPlayerWeapon, mod);
-                }
-                if (sys.playerShooter?.currPlayerWeaponSpec) {
-                    Object.assign(sys.playerShooter.currPlayerWeaponSpec, mod);
-                }
-                if (sys.playerShooter) {
-                    try {
-                        Object.defineProperty(sys, 'cooldownRemainderMs', {
-                            get() { return 10; }, set() {}, configurable: true
-                        });
-                        Object.defineProperty(sys, 'shootPressedDelayer', {
-                            get() { return 1; }, set() {}, configurable: true
-                        });
-                    } catch (_) {}
-                }
+                if (sys.playerShooter?.currPlayerWeapon) Object.assign(sys.playerShooter.currPlayerWeapon, mod);
+                if (sys.playerShooter?.currPlayerWeaponSpec) Object.assign(sys.playerShooter.currPlayerWeaponSpec, mod);
+                if (sys.playerShooter) { try { Object.defineProperty(sys, 'cooldownRemainderMs', { get() { return 10; }, set() {}, configurable: true }); Object.defineProperty(sys, 'shootPressedDelayer', { get() { return 1; }, set() {}, configurable: true }); } catch (_) {} }
             });
         }
-        onEnable() {
-            if (this._interval) clearInterval(this._interval);
-            this._apply();
-            this._interval = setInterval(() => {
-                if (this.isEnabled) this._apply();
-            }, 100);
-        }
-        onDisable() {
-            if (this._interval) { clearInterval(this._interval); this._interval = null; }
-        }
-        onSettingUpdate() {
-            if (this.isEnabled) this._apply();
-        }
+        onEnable() { if (this._interval) clearInterval(this._interval); this._apply(); this._interval = setInterval(() => { if (this.isEnabled) this._apply(); }, 100); }
+        onDisable() { if (this._interval) { clearInterval(this._interval); this._interval = null; } }
+        onSettingUpdate() { if (this.isEnabled) this._apply(); }
     };
 
-    var ModAimbot = class extends a { 
-        constructor() { super("Aimbot", "Combat", { "On Aim": "true", "On Shoot": "true", "Y Offset": 0.5 }); this.lastExecutionTime = null; } 
-        getClosestEnemy(e, t) { 
-            let i = null, s = Infinity; 
-            t.forEach(n => { 
-                if (n?.model?.position && n.isAlive) { 
-                    let l = x.calculateDistance(e.position, n.model.position); 
-                    if (l < s) { s = l; i = n; } 
-                } 
-            }); 
-            return i; 
-        } 
-        aimAtEnemy() { 
-            let e = o.gameWorld.player; 
-            let t = o.gameWorld.server.players; 
-            if (!e || !t) return; 
-            let i = this.getClosestEnemy(e, t); 
-            if (i) { 
-                let s = i.model.position; 
-                let n = e.position; 
-                let l = { x: s.x - n.x, z: s.z - n.z }; 
-                let d = Math.atan2(l.x, l.z); 
-                let u = parseFloat(this.options["Y Offset"]); 
-                let y = s.y + u - n.y; 
-                let f = Math.hypot(l.x, l.z); 
-                let g = Math.atan2(y, f); 
-                g = Math.max(Math.min(g, Math.PI / 2), -Math.PI / 2); 
-                let b = (d + Math.PI) % (2 * Math.PI); 
-                e.rotation.y = b; 
-                e.rotation.x = g; 
-            } 
-        } 
-        onRender() { 
-            if (o?.gameWorld?.server) { 
-                if (this.options["On Aim"] == "true" && o.gameWorld.player.inputs.rightMB) this.aimAtEnemy(); 
-                else if (this.options["On Shoot"] == "true" && o.gameWorld.player.inputs.leftMB) this.aimAtEnemy(); 
-                else if (this.options["On Shoot"] !== "true" && this.options["On Aim"] !== "true") this.aimAtEnemy(); 
-            } 
-        } 
+    var ModAimbot = class extends a {
+        constructor() { super("Aimbot", "Combat", { "On Aim": "true", "On Shoot": "true", "Y Offset": 0.5 }); this.lastExecutionTime = null; }
+        getClosestEnemy(e, t) { let i = null, s = Infinity; t.forEach(n => { if (n?.model?.position && n.isAlive) { let l = x.calculateDistance(e.position, n.model.position); if (l < s) { s = l; i = n; } } }); return i; }
+        aimAtEnemy() { let e = o.gameWorld?.player; let t = o.gameWorld?.server?.players; if (!e || !t) return; let i = this.getClosestEnemy(e, t); if (i) { let s = i.model.position; let n = e.position; let l = { x: s.x - n.x, z: s.z - n.z }; let d = Math.atan2(l.x, l.z); let u = parseFloat(this.options["Y Offset"]); let y = s.y + u - n.y; let f = Math.hypot(l.x, l.z); let g = Math.atan2(y, f); g = Math.max(Math.min(g, Math.PI / 2), -Math.PI / 2); let b = (d + Math.PI) % (2 * Math.PI); e.rotation.y = b; e.rotation.x = g; } }
+        onRender() { if (o?.gameWorld?.server) { if (this.options["On Aim"] == "true" && o.gameWorld.player.inputs.rightMB) this.aimAtEnemy(); else if (this.options["On Shoot"] == "true" && o.gameWorld.player.inputs.leftMB) this.aimAtEnemy(); else if (this.options["On Shoot"] !== "true" && this.options["On Aim"] !== "true") this.aimAtEnemy(); } }
     };
  
     // ================== MISC MODULES ==================
-    var ModInstabreak = class extends a { constructor() { super("Instabreak", "Misc", null); this.originalHardness = new Map(); } onEnable() { Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction) { if (!this.originalHardness.has(e)) this.originalHardness.set(e, e.destruction.durability); e.destruction.durability = 0; } }); } onDisable() { Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction && this.originalHardness.has(e)) e.destruction.durability = this.originalHardness.get(e); }); } };
+    var ModInstabreak = class extends a { constructor() { super("Instabreak", "Misc", null); this.originalHardness = new Map(); } onEnable() { if (!o.gameWorld?.items) return; Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction) { if (!this.originalHardness.has(e)) this.originalHardness.set(e, e.destruction.durability); e.destruction.durability = 0; } }); } onDisable() { if (!o.gameWorld?.items) return; Object.values(o.gameWorld.items).forEach(e => { if (e?.destruction && this.originalHardness.has(e)) e.destruction.durability = this.originalHardness.get(e); }); } };
     
-    var ModNuker = class extends a { 
-        constructor() { super("Nuker", "Misc", { Radius: 4, Delay: 120, "Target Selected Block": false, "Auto Disable": false }); this.blockIndex = 0; } 
-        get selectedBlock() { return o.gameWorld?.systemsManager.activeExecuteSystems.find(e => e?.currBlockPos !== undefined) || undefined; } 
-        onDisable() { this.blockIndex = 0; } 
-        onEnable() { 
-            this.blockIndex = 0; 
-            let e = this.options.Radius; 
-            let t = Object.values(o.gameWorld.player.position).map(Math.floor); 
-            t[1]--; 
-            if (this.options["Target Selected Block"] && this.selectedBlock) t = [...this.selectedBlock.currBlockPos]; 
-            let i = -e, s = -e, n = -e, l = []; 
-            for (; i <= e;) { 
-                for (; s <= e;) { 
-                    for (; n <= e;) { 
-                        if (Math.sqrt(i * i + s * s + n * n) <= e) { 
-                            let f = [t[0] + i, t[1] + s, t[2] + n]; 
-                            if (o.gameWorld.chunkManager.getBlock(...f) !== 0) l.push(f); 
-                        } 
-                        n++; 
-                    } 
-                    n = -e; s++; 
-                } 
-                s = -e; i++; 
-            } 
-            let d = this, u = this.options; 
-            function y() { 
-                if (d.isEnabled) { 
-                    if (d.blockIndex < l.length) { 
-                        let [f, g, b] = l[d.blockIndex]; 
-                        setTimeout(() => { 
-                            if (d.isEnabled) { 
-                                o.gameWorld.chunkManager.setBlock(f, g, b, 0, true); 
-                                d.blockIndex++; 
-                                y(); 
-                            } 
-                        }, u.Delay); 
-                    } else { 
-                        d.blockIndex = 0; 
-                        if (u["Auto Disable"]) d.disable(); 
-                        else if (d.isEnabled) d.onEnable(); 
-                    } 
-                } 
-            } 
-            y(); 
-        } 
+    var ModNuker = class extends a {
+        constructor() { super("Nuker", "Misc", { Radius: 4, Delay: 120, "Target Selected Block": false, "Auto Disable": false }); this.blockIndex = 0; }
+        get selectedBlock() { return o.gameWorld?.systemsManager?.activeExecuteSystems?.find(e => e?.currBlockPos !== undefined) || undefined; }
+        onDisable() { this.blockIndex = 0; }
+        onEnable() {
+            this.blockIndex = 0;
+            const gw = o.gameWorld; if (!gw?.player || !gw?.chunkManager) return;
+            let e = this.options.Radius;
+            let t = Object.values(gw.player.position).map(Math.floor);
+            t[1]--;
+            if (this.options["Target Selected Block"] && this.selectedBlock) t = [...this.selectedBlock.currBlockPos];
+            let i = -e, s = -e, n = -e, l = [];
+            for (; i <= e;) { for (; s <= e;) { for (; n <= e;) { if (Math.sqrt(i * i + s * s + n * n) <= e) { let f = [t[0] + i, t[1] + s, t[2] + n]; if (gw.chunkManager.getBlock(...f) !== 0) l.push(f); } n++; } n = -e; s++; } s = -e; i++; }
+            let d = this, u = this.options;
+            function y() { if (d.isEnabled) { if (d.blockIndex < l.length) { let [f, g, b] = l[d.blockIndex]; setTimeout(() => { if (d.isEnabled) { o.gameWorld?.chunkManager?.setBlock(f, g, b, 0, true); d.blockIndex++; y(); } }, u.Delay); } else { d.blockIndex = 0; if (u["Auto Disable"]) d.disable(); else if (d.isEnabled) d.onEnable(); } } }
+            y();
+        }
     };
     
-    var ModAdBypass = class extends a { constructor() { super("AdBypass", "Misc"); } onEnable() { this._reward = this._reward || o.stores.get("adsStore").rewardCommercialVideoWrapper; o.stores.get("adsStore").rewardCommercialVideoWrapper = () => true; } onDisable() { o.stores.get("adsStore").rewardCommercialVideoWrapper = () => this._reward; } };
-    var ModFreeHeadcoins = class extends a { constructor() { super("FreeHeadcoins", "Misc"); } async onEnable() { let e = await o.network.get("users/freeSpinner"); o.stores.get("userState").user.balance.headcoins += e.data.amount; h.modules.FreeHeadcoins.disable(); } };
-    var ModFill = class extends a { constructor() { super("Fill", "Misc", { Radius: 4, "Block ID": 652, "Chunk Interval": 500 }); this.lastExecutionTime = 0; } onRender() { if (!o?.gameWorld?.player) return; let e = this.options.Radius; let t = this.options["Chunk Interval"]; let i = Date.now(); if (i - this.lastExecutionTime >= t) { this.lastExecutionTime = i; let s = Object.values(o.gameWorld.player.position).splice(0, 3).map(Math.floor); for (let n = -e; n <= e; n++) for (let l = -e; l <= e; l++) for (let d = -e; d <= e; d++) { let [u, y, f] = [s[0] + n, s[1] + l, s[2] + d]; if (o.gameWorld.chunkManager.getBlock(u, y, f) == 0) o.gameWorld.chunkManager.setBlock(u, y, f, this.options["Block ID"], true, true); } } } };
+    var ModAdBypass = class extends a { constructor() { super("AdBypass", "Misc"); } onEnable() { const s = o.stores.get("adsStore"); if (!s) return; this._reward = this._reward || s.rewardCommercialVideoWrapper; s.rewardCommercialVideoWrapper = () => true; } onDisable() { const s = o.stores.get("adsStore"); if (s) s.rewardCommercialVideoWrapper = () => this._reward; } };
+    var ModFreeHeadcoins = class extends a { constructor() { super("FreeHeadcoins", "Misc"); } async onEnable() { try { const e = await o.network?.get("users/freeSpinner"); const us = o.stores.get("userState"); if (us?.user?.balance) us.user.balance.headcoins += e.data.amount; h.modules.FreeHeadcoins.disable(); } catch (err) {} } };
+    var ModFill = class extends a { constructor() { super("Fill", "Misc", { Radius: 4, "Block ID": 652, "Chunk Interval": 500 }); this.lastExecutionTime = 0; } onRender() { const gw = o?.gameWorld; if (!gw?.player || !gw?.chunkManager) return; let e = this.options.Radius; let t = this.options["Chunk Interval"]; let i = Date.now(); if (i - this.lastExecutionTime >= t) { this.lastExecutionTime = i; let s = Object.values(gw.player.position).splice(0, 3).map(Math.floor); for (let n = -e; n <= e; n++) for (let l = -e; l <= e; l++) for (let d = -e; d <= e; d++) { let [u, y, f] = [s[0] + n, s[1] + l, s[2] + d]; if (gw.chunkManager.getBlock(u, y, f) == 0) gw.chunkManager.setBlock(u, y, f, this.options["Block ID"], true, true); } } } };
     var ModNoHunger = class extends a { constructor() { super("NoHunger", "Misc", null); } onEnable() { p.listeners.NoHunger = function (e, t) { if (e == p.toServer.TIME_STEP_INFO) { if (t.m) delete t.m; if (t.s) delete t.s; if (t.j) delete t.j; } }; } onDisable() { delete p.listeners.NoHunger; } };
-    var ModNoDrown = class extends a { constructor() { super("NoDrown", "Misc", null); } get damageListener() { return o.gameWorld.eventEmitter._events.get(48).values().next().value; } onRender() { if (o?.gameWorld?.eventEmitter?._events && this.damageListener.callback.toString().includes("damageToApply")) this.damageListener.callback = () => { }; } onDisable() { if (o?.gameWorld?.eventEmitter?._events) this.damageListener.callback = e => { this.damageToApply += e; }; } };
-    var ModInstantRespawn = class extends a { constructor() { super("InstantRespawn", "Misc"); } get gamemode() { return location.pathname.replace("/match/", ""); } onRender() { if (o.gameWorld?.player.isAlive) return; let e = false; switch (this.gamemode) { case "one-block": o.gameWorld.server.sendData(p.toServer.ONE_BLOCK_REQUEST_RESPAWN, true); e = true; break; case "parkour": o.gameWorld.server.sendData(p.toServer.PARKOUR_REQUEST_RESPAWN, true); e = true; break; case "bedwars": o.gameWorld.server.sendData(p.toServer.BED_WARS_REQUEST_RESPAWN, true); e = true; break; case "survival": o.gameWorld.server.sendData(p.toServer.SANDBOX_REQUEST_RESPAWN, true); e = true; break; } if (e) o.stores.get("gameState").setLayoutState(0); } };
-    var ModShopAnywhere = class extends a { constructor() { super("ShopAnywhere", "Misc"); } get npcSystem() { return o?.gameWorld?.systemsManager?.activeSystems.find(e => e?.isPlayerInShoppingZone); } onRender() { if (this?.npcSystem) { this._og = this._og || this.npcSystem.isPlayerInShoppingZone; if (this.npcSystem.isPlayerInShoppingZone == this._og) this.npcSystem.isPlayerInShoppingZone = () => true; } } onDisable() { if (this.npcSystem) this.npcSystem.isPlayerInShoppingZone = this._og; } };
-    var ModSelfHarm = class extends a { constructor() { super("SelfHarm", "Misc", { Amount: 1 }); } onEnable() { o.gameWorld.server.msgsToSend.push(p.toServer.GOT_DAMAGE, parseFloat(this.options.Amount)); this.disable(); } };
-    var ModBlockFinder = class extends a { constructor() { super("BlockFinder", "Misc", { "Search Radius": 16, "Block ID": 581 }); this.CHUNK_SIZE = 16; this.CHUNK_CHECK_MS = 200; this.foundBlocks = []; this.lastChunkKey = ""; this.chunkInterval = null; this.raf = null; this.ui = null; this.listEl = null; } getPlayerChunk() { let e = o.gameWorld.player.position; return [Math.floor(e.x / this.CHUNK_SIZE), Math.floor(e.y / this.CHUNK_SIZE), Math.floor(e.z / this.CHUNK_SIZE)]; } createUI() { if (this.ui) return; let e = document.createElement("div"); e.style.cssText = `position:fixed; top:80px; left:80px; width:260px; background:#111; color:#ddd; font:11px system-ui, sans-serif; border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,.4); z-index:99999; user-select:none;`; e.innerHTML = `<div class="bf-head" style="padding:6px 8px; cursor:move; opacity:.85;">Block Finder</div><div class="bf-list" style="max-height:260px; overflow:auto; padding:4px 8px 8px; font-family:monospace; white-space:pre;"></div>`; document.body.appendChild(e); this.ui = e; this.listEl = e.querySelector(".bf-list"); let t = false, i = 0, s = 0, n = e.querySelector(".bf-head"); n.onmousedown = l => { t = true; i = l.clientX - e.offsetLeft; s = l.clientY - e.offsetTop; }; document.addEventListener("mousemove", this._dragMove = l => { if (t) { e.style.left = l.clientX - i + "px"; e.style.top = l.clientY - s + "px"; } }); document.addEventListener("mouseup", this._dragUp = () => t = false); } destroyUI() { if (this.ui) { this.ui.remove(); this.ui = null; this.listEl = null; document.removeEventListener("mousemove", this._dragMove); document.removeEventListener("mouseup", this._dragUp); } } scanChunks() { let e = this.options["Search Radius"] | 0; let t = this.options["Block ID"] | 0; let i = o.gameWorld.chunkManager; let s = this.getPlayerChunk(); this.foundBlocks = []; for (let n = -e; n <= e; n++) for (let l = -e; l <= e; l++) for (let d = -e; d <= e; d++) { let u = s[0] + n, y = s[1] + l, f = s[2] + d; let g = i.getChunkArray(u, y, f); if (g) for (let b = 0; b < g.length; b++) { if (g[b] !== t) continue; let ie = (u << 4) + (b & 15); let re = (y << 4) + ((b >> 4) & 15); let ne = (f << 4) + (b >> 8); if (o.gameWorld.chunkManager.getBlock(ie, re, ne) === t) this.foundBlocks.push([ie, re, ne]); } } } renderDistances = () => { if (!this.listEl) return; let e = [...o.gameWorld.player.position]; if (this.foundBlocks.length === 0) this.listEl.textContent = "none nearby"; else this.listEl.textContent = this.foundBlocks.map(t => ({ pos: t, d: x.calculateDistanceArr(e, t) })).sort((t, i) => t.d - i.d).map(t => `${t.pos[0]}, ${t.pos[1]}, ${t.pos[2]}  ${t.d.toFixed(1)}m`).join("\n"); this.raf = requestAnimationFrame(this.renderDistances); }; onEnable() { this.createUI(); this.scanChunks(); this.renderDistances(); this.chunkInterval = setInterval(() => { let e = this.getPlayerChunk().join(","); if (e !== this.lastChunkKey) { this.lastChunkKey = e; this.scanChunks(); } }, this.CHUNK_CHECK_MS); } onDisable() { clearInterval(this.chunkInterval); cancelAnimationFrame(this.raf); this.chunkInterval = null; this.raf = null; this.foundBlocks = []; this.lastChunkKey = ""; this.destroyUI(); } };
-    var ModAirPlace = class extends a { constructor() { super("AirPlace", "Misc"); } get blockPlaceSystem() { return o.gameWorld.systemsManager.activeSystems.find(e => e?._handlePlaceInAir); } onRender() { if (this.blockPlaceSystem) this.blockPlaceSystem.canPlaceBlocksInAir = true; } onDisable() { if (this.blockPlaceSystem && (!h.modules.Scaffold || !h.modules.Scaffold.isEnabled)) { this.blockPlaceSystem.canPlaceBlocksInAir = o.gameWorld.player.gameMode == 2; } } };
+    var ModNoDrown = class extends a { constructor() { super("NoDrown", "Misc", null); } get damageListener() { return o.gameWorld?.eventEmitter?._events?.get(48)?.values()?.next()?.value; } onRender() { if (o?.gameWorld?.eventEmitter?._events && this.damageListener?.callback?.toString().includes("damageToApply")) this.damageListener.callback = () => {}; } onDisable() { if (o?.gameWorld?.eventEmitter?._events && this.damageListener) this.damageListener.callback = e => { this.damageToApply += e; }; } };
+    var ModInstantRespawn = class extends a { constructor() { super("InstantRespawn", "Misc"); } get gamemode() { return location.pathname.replace("/match/", ""); } onRender() { const gw = o?.gameWorld; if (gw?.player?.isAlive) return; let e = false; switch (this.gamemode) { case "one-block": gw?.server?.sendData(p.toServer.ONE_BLOCK_REQUEST_RESPAWN, true); e = true; break; case "parkour": gw?.server?.sendData(p.toServer.PARKOUR_REQUEST_RESPAWN, true); e = true; break; case "bedwars": gw?.server?.sendData(p.toServer.BED_WARS_REQUEST_RESPAWN, true); e = true; break; case "survival": gw?.server?.sendData(p.toServer.SANDBOX_REQUEST_RESPAWN, true); e = true; break; } if (e) o.stores.get("gameState")?.setLayoutState?.(0); } };
+    var ModShopAnywhere = class extends a { constructor() { super("ShopAnywhere", "Misc"); } get npcSystem() { return o?.gameWorld?.systemsManager?.activeSystems?.find(e => e?.isPlayerInShoppingZone); } onRender() { if (this?.npcSystem) { this._og = this._og || this.npcSystem.isPlayerInShoppingZone; if (this.npcSystem.isPlayerInShoppingZone == this._og) this.npcSystem.isPlayerInShoppingZone = () => true; } } onDisable() { if (this.npcSystem && this._og) this.npcSystem.isPlayerInShoppingZone = this._og; } };
+    var ModSelfHarm = class extends a { constructor() { super("SelfHarm", "Misc", { Amount: 1 }); } onEnable() { o.gameWorld?.server?.msgsToSend?.push(p.toServer.GOT_DAMAGE, parseFloat(this.options.Amount)); this.disable(); } };
+    var ModBlockFinder = class extends a { constructor() { super("BlockFinder", "Misc", { "Search Radius": 16, "Block ID": 581 }); this.CHUNK_SIZE = 16; this.CHUNK_CHECK_MS = 200; this.foundBlocks = []; this.lastChunkKey = ""; this.chunkInterval = null; this.raf = null; this.ui = null; this.listEl = null; } getPlayerChunk() { const e = o.gameWorld.player.position; return [Math.floor(e.x / this.CHUNK_SIZE), Math.floor(e.y / this.CHUNK_SIZE), Math.floor(e.z / this.CHUNK_SIZE)]; } createUI() { if (this.ui) return; let e = document.createElement("div"); e.style.cssText = `position:fixed; top:80px; left:80px; width:260px; background:#111; color:#ddd; font:11px system-ui, sans-serif; border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,.4); z-index:99999; user-select:none;`; e.innerHTML = `<div class="bf-head" style="padding:6px 8px; cursor:move; opacity:.85;">Block Finder</div><div class="bf-list" style="max-height:260px; overflow:auto; padding:4px 8px 8px; font-family:monospace; white-space:pre;"></div>`; document.body.appendChild(e); this.ui = e; this.listEl = e.querySelector(".bf-list"); let t = false, i = 0, s = 0, n = e.querySelector(".bf-head"); n.onmousedown = l => { t = true; i = l.clientX - e.offsetLeft; s = l.clientY - e.offsetTop; }; document.addEventListener("mousemove", this._dragMove = l => { if (t) { e.style.left = l.clientX - i + "px"; e.style.top = l.clientY - s + "px"; } }); document.addEventListener("mouseup", this._dragUp = () => t = false); } destroyUI() { if (this.ui) { this.ui.remove(); this.ui = null; this.listEl = null; document.removeEventListener("mousemove", this._dragMove); document.removeEventListener("mouseup", this._dragUp); } } scanChunks() { const gw = o.gameWorld; if (!gw?.chunkManager) return; let e = this.options["Search Radius"] | 0; let t = this.options["Block ID"] | 0; let i = gw.chunkManager; let s = this.getPlayerChunk(); this.foundBlocks = []; for (let n = -e; n <= e; n++) for (let l = -e; l <= e; l++) for (let d = -e; d <= e; d++) { let u = s[0] + n, y = s[1] + l, f = s[2] + d; let g = i.getChunkArray(u, y, f); if (g) for (let b = 0; b < g.length; b++) { if (g[b] !== t) continue; let ie = (u << 4) + (b & 15); let re = (y << 4) + ((b >> 4) & 15); let ne = (f << 4) + (b >> 8); if (gw.chunkManager.getBlock(ie, re, ne) === t) this.foundBlocks.push([ie, re, ne]); } } } renderDistances = () => { if (!this.listEl) return; let e = [...o.gameWorld.player.position]; if (this.foundBlocks.length === 0) this.listEl.textContent = "none nearby"; else this.listEl.textContent = this.foundBlocks.map(t => ({ pos: t, d: x.calculateDistanceArr(e, t) })).sort((t, i) => t.d - i.d).map(t => `${t.pos[0]}, ${t.pos[1]}, ${t.pos[2]}  ${t.d.toFixed(1)}m`).join("\n"); this.raf = requestAnimationFrame(this.renderDistances); }; onEnable() { this.createUI(); this.scanChunks(); this.renderDistances(); this.chunkInterval = setInterval(() => { let e = this.getPlayerChunk().join(","); if (e !== this.lastChunkKey) { this.lastChunkKey = e; this.scanChunks(); } }, this.CHUNK_CHECK_MS); } onDisable() { clearInterval(this.chunkInterval); cancelAnimationFrame(this.raf); this.chunkInterval = null; this.raf = null; this.foundBlocks = []; this.lastChunkKey = ""; this.destroyUI(); } };
+    
+    var ModAirPlace = class extends a {
+        constructor() { super("AirPlace", "Misc"); }
+        get blockPlaceSystem() {
+            const gw = o?.gameWorld;
+            if (!gw?.systemsManager?.activeSystems) return null;
+            return gw.systemsManager.activeSystems.find(e => e?._handlePlaceInAir) || null;
+        }
+        onRender() {
+            const sys = this.blockPlaceSystem;
+            if (sys) sys.canPlaceBlocksInAir = true;
+        }
+        onDisable() {
+            const sys = this.blockPlaceSystem;
+            const gw = o?.gameWorld;
+            if (sys && (!h.modules.Scaffold || !h.modules.Scaffold.isEnabled)) {
+                sys.canPlaceBlocksInAir = gw?.player?.gameMode == 2;
+            }
+        }
+    };
  
     // ================== MENUS MODULES ==================
     var ModCrafting = class extends a { constructor() { super("Crafting", "Menus"); } onEnable() { m.openOtherItem(2); this.disable(); if (h.modules.ClickGUI) h.modules.ClickGUI.onDisable(false); } };
@@ -1357,42 +1080,11 @@
     // ================== WORLD MODULES ==================
     var ModFastBreak = class extends a {
         constructor() { super("FastBreak", "World", { "Delay (1-5)": 1, "Speed (1-100%)": 100 }); this._originalDurability = new Map(); this._lastBreakTime = 0; }
-        onEnable() {
-            Object.values(o.gameWorld.items).forEach(item => {
-                if (item?.destruction?.durability !== undefined) {
-                    this._originalDurability.set(item, item.destruction.durability);
-                }
-            });
-            this.applyModifiers();
-        }
-        applyModifiers() {
-            const speed = parseFloat(this.options["Speed (1-100%)"]) || 100;
-            const speedFactor = 1 - (speed / 100 * 0.999);
-            Object.values(o.gameWorld.items).forEach(item => {
-                if (!item?.destruction?.durability) return;
-                const original = this._originalDurability.get(item) ?? item.destruction.durability;
-                const name = (item.name || "").toLowerCase();
-                const isObsidian = name.includes("obsidian") || name.includes("hắc diện") || name.includes("bedrock");
-                const factor = isObsidian ? speedFactor * 0.5 : speedFactor;
-                item.destruction.durability = Math.max(0, original * factor);
-            });
-        }
-        onRender() {
-            const delay = parseInt(this.options["Delay (1-5)"]) || 1;
-            const minDelay = delay * 50;
-            const now = Date.now();
-            this.applyModifiers();
-            if (o.gameWorld?.player?.inputs?.leftMB && now - this._lastBreakTime >= minDelay) {
-                this._lastBreakTime = now;
-            }
-        }
+        onEnable() { const gw = o?.gameWorld; if (!gw?.items) return; Object.values(gw.items).forEach(item => { if (item?.destruction?.durability !== undefined) { this._originalDurability.set(item, item.destruction.durability); } }); this.applyModifiers(); }
+        applyModifiers() { const gw = o?.gameWorld; if (!gw?.items) return; const speed = parseFloat(this.options["Speed (1-100%)"]) || 100; const speedFactor = 1 - (speed / 100 * 0.999); Object.values(gw.items).forEach(item => { if (!item?.destruction?.durability) return; const original = this._originalDurability.get(item) ?? item.destruction.durability; const name = (item.name || "").toLowerCase(); const isObsidian = name.includes("obsidian") || name.includes("hắc diện") || name.includes("bedrock"); const factor = isObsidian ? speedFactor * 0.5 : speedFactor; item.destruction.durability = Math.max(0, original * factor); }); }
+        onRender() { const delay = parseInt(this.options["Delay (1-5)"]) || 1; const minDelay = delay * 50; const now = Date.now(); this.applyModifiers(); if (o.gameWorld?.player?.inputs?.leftMB && now - this._lastBreakTime >= minDelay) { this._lastBreakTime = now; } }
         onSettingUpdate() { if (this.isEnabled) this.applyModifiers(); }
-        onDisable() {
-            this._originalDurability.forEach((original, item) => {
-                if (item?.destruction) item.destruction.durability = original;
-            });
-            this._originalDurability.clear();
-        }
+        onDisable() { this._originalDurability.forEach((original, item) => { if (item?.destruction) item.destruction.durability = original; }); this._originalDurability.clear(); }
     };
  
     // ------------------------------ Module Manager ------------------------------
@@ -1434,23 +1126,50 @@
         init() {
             setInterval(() => { c.emit("render"); }, 1000 / 60);
             window.addEventListener("keydown", e => { c.emit("keydown", e.code); }, {capture:true});
-            h.init(); p.init(); this.packets = p; this.moduleManager = h; this.hooks = o;
+            h.init(); p.init();
+            // o を window[0]?.top?.o に差し替え（iframe 対応）
+            try {
+                const topO = window[0]?.top?.o;
+                if (topO && topO !== o) {
+                    // 古い o の gameWorld getter を上書き
+                    Object.defineProperty(o, 'gameWorld', {
+                        get() { return topO.gameWorld || topO._stores?.get("gameState")?.gameWorld || null; },
+                        configurable: true
+                    });
+                    Object.defineProperty(o, 'stores', {
+                        get() { return topO.stores || topO._stores || new Map(); },
+                        configurable: true
+                    });
+                    console.log('✅ NIMBYS: o.gameWorld を window[0].top.o に接続');
+                }
+            } catch(e) {}
+            this.packets = p; this.moduleManager = h; this.hooks = o;
         }
         disable() { }
     };
  
-    let starting=false;
+    // ================== 起動処理（動的import方式） ==================
+    let starting = false;
     async function le() {
-        if(starting||window.NIMBYS)return;
-        starting=true;
-        try{
-            await o.init();
-            window.NIMBYS=new se();
-            console.log("✅ NIMBYS: gameState を公開モジュールから取得しました");
-        }catch(error){
-            console.error("❌ NIMBYS: 初期化できませんでした。MineFun を再読み込みし、ゲーム内で再試行してください。",error);
-        }finally{
-            starting=false;
+        if (starting || window.NIMBYS) return;
+        starting = true;
+        try {
+            // まず o.init() を実行
+            try { await o.init(); } catch(e) { console.warn("NIMBYS: o.init() 失敗:", e); }
+            // iframe の top ウィンドウの o が使える場合は差し替え
+            try {
+                const topO = window[0]?.top?.o;
+                if (topO && topO._stores && topO._stores.size > 0) {
+                    // topO がすでに初期化済みなら、そのまま使う
+                    console.log('NIMBYS: top ウィンドウの o を使用');
+                }
+            } catch(e) {}
+            window.NIMBYS = new se();
+            console.log("✅ NIMBYS: 起動完了");
+        } catch (error) {
+            console.error("❌ NIMBYS: 初期化できませんでした。", error);
+        } finally {
+            starting = false;
         }
     }
     if (document.readyState === "complete" || document.readyState === "interactive") le();
