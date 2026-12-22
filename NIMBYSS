@@ -1055,42 +1055,118 @@
 var ModAirPlace = class extends a {
   constructor() { 
     super("AirPlace", "Misc"); 
-    this._origMode = null;
-    this._origGrounded = null;
+    this._lastPlaceTime = 0;
+    this._emitter = null;
+    this._animSys = null;
   }
 
   onEnable() {
-    const p = o?.gameWorld?.player;
-    if (p) {
-      // 元の状態をバックアップ
-      this._origMode = p.gameMode;
-      this._origGrounded = p.collision?.isGrounded;
-      
-      // クリエイティブモード（2）に偽装して制限を解除
-      p.gameMode = 2; 
-      if (p.collision) p.collision.isGrounded = true;
-    }
+    this._emitter = null;
+    this._animSys = null;
   }
 
   onRender() {
-    const p = o?.gameWorld?.player;
-    if (p) {
-      // 毎フレーム偽装状態を維持（ゲーム側から戻されるのを防ぐ）
-      if (p.gameMode !== 2) p.gameMode = 2;
-      if (p.collision && !p.collision.isGrounded) p.collision.isGrounded = true;
+    const gw = o?.gameWorld;
+    const p = gw?.player;
+    if (!p || !gw) return;
+
+    // 1. eventEmitter と animationsManager を取得 (キャッシュ)
+    if (!this._emitter) {
+      this._emitter = p.eventEmitter || p.systems?.eventEmitter || this.findEmitter(gw);
+    }
+    if (!this._animSys) {
+      this._animSys = p.animationsManager || this.findAnimSystem(gw);
+    }
+
+    if (!this._emitter) return;
+
+    // 2. 視線先のブロックを取得 (簡易Raycast)
+    const cm = gw.chunkManager;
+    if (!cm || typeof cm.getBlock !== 'function') return;
+
+    const pos = p.position || p.pos;
+    const rot = p.rotation || p.moveRotCosSin;
+    if (!pos || !rot) return;
+
+    // 視線方向のベクトル計算
+    const yaw = rot.y || 0;
+    const pitch = rot.x || 0;
+    const dirX = -Math.sin(yaw) * Math.cos(pitch);
+    const dirY = -Math.sin(pitch);
+    const dirZ = Math.cos(yaw) * Math.cos(pitch);
+
+    let targetBlock = null;
+    const maxDist = 5; // リーチ (ブロック)
+    for (let d = 1; d <= maxDist; d += 0.5) {
+      const bx = Math.floor(pos.x + dirX * d);
+      const by = Math.floor(pos.y + 1.6 + dirY * d); // 目の高さ
+      const bz = Math.floor(pos.z + dirZ * d);
+      
+      const block = cm.getBlock(bx, by, bz);
+      // id === 0 が空気ブロックの場合 (ゲーム側のIDに合わせる)
+      if (block && block.id === 0) { 
+        targetBlock = { x: bx, y: by, z: bz };
+        break;
+      }
+    }
+
+    if (!targetBlock) return;
+
+    // 3. クールダウン判定
+    const now = Date.now();
+    if (now - this._lastPlaceTime < 200) return; // 200ms クールダウン
+
+    // 4. ブロック設置イベントの発火 (ゲーム側の tryAirPlace / Scaffold のロジックを流用)
+    try {
+      // アニメーション再生 ('Put' アニメーション)
+      if (this._animSys && typeof this._animSys.play === 'function') {
+        this._animSys.play('Put', 1);
+      } else if (this._animSys && typeof this._animSys.trigger === 'function') {
+        this._animSys.trigger('Put', 1);
+      }
+      
+      // イベント発火 (ゲーム側のコードから抽出: 0x32=50, 0x4=4, 'placed')
+      this._emitter.emit(50); 
+      this._emitter.emit(4, 'placed'); 
+      
+      this._lastPlaceTime = now;
+    } catch (e) {
+      // エラー無視
     }
   }
 
+  // gameWorld から eventEmitter を再帰的に探す
+  findEmitter(gw) {
+    try {
+      if (gw.eventEmitter) return gw.eventEmitter;
+      const systems = gw.systemsManager?.systems;
+      if (systems) {
+        for (let sys of systems) {
+          if (sys?.eventEmitter) return sys.eventEmitter;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  // gameWorld から animationsManager を再帰的に探す
+  findAnimSystem(gw) {
+    try {
+      const systems = gw.systemsManager?.systems;
+      if (systems) {
+        for (let sys of systems) {
+          if (sys?.animationsManager) return sys.animationsManager;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
   onDisable() {
-    const p = o?.gameWorld?.player;
-    if (p) {
-      // 元の状態に戻す
-      if (this._origMode !== null) p.gameMode = this._origMode;
-      if (p.collision && this._origGrounded !== null) p.collision.isGrounded = this._origGrounded;
-    }
+    this._emitter = null;
+    this._animSys = null;
   }
 };
- 
     // ================== MENUS MODULES ==================
     var ModCrafting = class extends a { constructor() { super("Crafting", "Menus"); } onEnable() { m.openOtherItem(2); this.disable(); if (h.modules.ClickGUI) h.modules.ClickGUI.onDisable(false); } };
     var ModDyeingTable = class extends a { constructor() { super("DyeingTable", "Menus"); } onEnable() { m.openOtherItem(9); this.disable(); if (h.modules.ClickGUI) h.modules.ClickGUI.onDisable(false); } };
