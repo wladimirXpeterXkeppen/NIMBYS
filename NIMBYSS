@@ -1052,25 +1052,44 @@
     var ModSelfHarm = class extends a { constructor() { super("SelfHarm", "Misc", { Amount: 1 }); } onEnable() { o.gameWorld?.server?.msgsToSend?.push(p.toServer.GOT_DAMAGE, parseFloat(this.options.Amount)); this.disable(); } };
     var ModBlockFinder = class extends a { constructor() { super("BlockFinder", "Misc", { "Search Radius": 16, "Block ID": 581 }); this.CHUNK_SIZE = 16; this.CHUNK_CHECK_MS = 200; this.foundBlocks = []; this.lastChunkKey = ""; this.chunkInterval = null; this.raf = null; this.ui = null; this.listEl = null; } getPlayerChunk() { const e = o.gameWorld.player.position; return [Math.floor(e.x / this.CHUNK_SIZE), Math.floor(e.y / this.CHUNK_SIZE), Math.floor(e.z / this.CHUNK_SIZE)]; } createUI() { if (this.ui) return; let e = document.createElement("div"); e.style.cssText = `position:fixed; top:80px; left:80px; width:260px; background:#111; color:#ddd; font:11px system-ui, sans-serif; border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,.4); z-index:99999; user-select:none;`; e.innerHTML = `<div class="bf-head" style="padding:6px 8px; cursor:move; opacity:.85;">Block Finder</div><div class="bf-list" style="max-height:260px; overflow:auto; padding:4px 8px 8px; font-family:monospace; white-space:pre;"></div>`; document.body.appendChild(e); this.ui = e; this.listEl = e.querySelector(".bf-list"); let t = false, i = 0, s = 0, n = e.querySelector(".bf-head"); n.onmousedown = l => { t = true; i = l.clientX - e.offsetLeft; s = l.clientY - e.offsetTop; }; document.addEventListener("mousemove", this._dragMove = l => { if (t) { e.style.left = l.clientX - i + "px"; e.style.top = l.clientY - s + "px"; } }); document.addEventListener("mouseup", this._dragUp = () => t = false); } destroyUI() { if (this.ui) { this.ui.remove(); this.ui = null; this.listEl = null; document.removeEventListener("mousemove", this._dragMove); document.removeEventListener("mouseup", this._dragUp); } } scanChunks() { const gw = o.gameWorld; if (!gw?.chunkManager) return; let e = this.options["Search Radius"] | 0; let t = this.options["Block ID"] | 0; let i = gw.chunkManager; let s = this.getPlayerChunk(); this.foundBlocks = []; for (let n = -e; n <= e; n++) for (let l = -e; l <= e; l++) for (let d = -e; d <= e; d++) { let u = s[0] + n, y = s[1] + l, f = s[2] + d; let g = i.getChunkArray(u, y, f); if (g) for (let b = 0; b < g.length; b++) { if (g[b] !== t) continue; let ie = (u << 4) + (b & 15); let re = (y << 4) + ((b >> 4) & 15); let ne = (f << 4) + (b >> 8); if (gw.chunkManager.getBlock(ie, re, ne) === t) this.foundBlocks.push([ie, re, ne]); } } } renderDistances = () => { if (!this.listEl) return; let e = [...o.gameWorld.player.position]; if (this.foundBlocks.length === 0) this.listEl.textContent = "none nearby"; else this.listEl.textContent = this.foundBlocks.map(t => ({ pos: t, d: x.calculateDistanceArr(e, t) })).sort((t, i) => t.d - i.d).map(t => `${t.pos[0]}, ${t.pos[1]}, ${t.pos[2]}  ${t.d.toFixed(1)}m`).join("\n"); this.raf = requestAnimationFrame(this.renderDistances); }; onEnable() { this.createUI(); this.scanChunks(); this.renderDistances(); this.chunkInterval = setInterval(() => { let e = this.getPlayerChunk().join(","); if (e !== this.lastChunkKey) { this.lastChunkKey = e; this.scanChunks(); } }, this.CHUNK_CHECK_MS); } onDisable() { clearInterval(this.chunkInterval); cancelAnimationFrame(this.raf); this.chunkInterval = null; this.raf = null; this.foundBlocks = []; this.lastChunkKey = ""; this.destroyUI(); } };
     
-    var ModAirPlace = class extends a {
-        constructor() { super("AirPlace", "Misc"); }
-        get blockPlaceSystem() {
-            const gw = o?.gameWorld;
-            if (!gw?.systemsManager?.activeSystems) return null;
-            return gw.systemsManager.activeSystems.find(e => e?._handlePlaceInAir) || null;
-        }
-        onRender() {
-            const sys = this.blockPlaceSystem;
-            if (sys) sys.canPlaceBlocksInAir = true;
-        }
-        onDisable() {
-            const sys = this.blockPlaceSystem;
-            const gw = o?.gameWorld;
-            if (sys && (!h.modules.Scaffold || !h.modules.Scaffold.isEnabled)) {
-                sys.canPlaceBlocksInAir = gw?.player?.gameMode == 2;
-            }
-        }
-    };
+var ModAirPlace = class extends a {
+  constructor() { 
+    super("AirPlace", "Misc"); 
+    this._origMode = null;
+    this._origGrounded = null;
+  }
+
+  onEnable() {
+    const p = o?.gameWorld?.player;
+    if (p) {
+      // 元の状態をバックアップ
+      this._origMode = p.gameMode;
+      this._origGrounded = p.collision?.isGrounded;
+      
+      // クリエイティブモード（2）に偽装して制限を解除
+      p.gameMode = 2; 
+      if (p.collision) p.collision.isGrounded = true;
+    }
+  }
+
+  onRender() {
+    const p = o?.gameWorld?.player;
+    if (p) {
+      // 毎フレーム偽装状態を維持（ゲーム側から戻されるのを防ぐ）
+      if (p.gameMode !== 2) p.gameMode = 2;
+      if (p.collision && !p.collision.isGrounded) p.collision.isGrounded = true;
+    }
+  }
+
+  onDisable() {
+    const p = o?.gameWorld?.player;
+    if (p) {
+      // 元の状態に戻す
+      if (this._origMode !== null) p.gameMode = this._origMode;
+      if (p.collision && this._origGrounded !== null) p.collision.isGrounded = this._origGrounded;
+    }
+  }
+};
  
     // ================== MENUS MODULES ==================
     var ModCrafting = class extends a { constructor() { super("Crafting", "Menus"); } onEnable() { m.openOtherItem(2); this.disable(); if (h.modules.ClickGUI) h.modules.ClickGUI.onDisable(false); } };
