@@ -521,22 +521,38 @@
         }
         onDisable() { if (o?.gameWorld?.player) o.gameWorld.player.isSprinting = false; }
     };
-// ================== ModSpin (Troll) ==================
+// ================== ModSpin (Troll / Packet Spoof) ==================
 var ModSpin = class extends a {
   constructor() { 
-    super("Spin", "Troll", { 
+    super("Spin", "Fun", { 
       "Speed": 15,        // 回転速度
-      "Pitch Lock": 0.2,  // 上下の視点固定 (0で水平、1.5で足元)
+      "Pitch Lock": 0.2,  // 上下視点固定 (0で水平)
       "Packet Spoof": true // true: 相手にだけ回る / false: 自分も回る
     }); 
     this._yawOffset = 0;
-    this._origSend = null;
+    this._packetHandlerId = null;
   }
 
   onEnable() {
     this._yawOffset = 0;
+    
+    // パケット偽装がONの場合、既存の p.packetListener に処理を追加
     if (this.options["Packet Spoof"]) {
-      this._hookPacket();
+      const self = this;
+      // NIMBYSのパケットリスナーIDを取得（重複防止のため名前ベースで管理）
+      this._packetHandlerId = 'nimby_spin_spoof';
+      
+      // p.toServer パケットが送られる直前に呼び出されるフックを登録
+      p.listeners[this._packetHandlerId] = function(packetType, packetData) {
+        // 回転パケット (TIME_STEP_INFO: 1) のみを対象にする
+        // ※ ゲームによってIDが違う場合はここを変更 (Killauraのログ等で確認可能)
+        if (packetType === p.toServer.TIME_STEP_INFO && packetData && Array.isArray(packetData.r)) {
+          // サーバーに送るYaw/Pitchを書き換え
+          packetData.r[1] = self._yawOffset % (Math.PI * 2); // Yaw
+          packetData.r[0] = self.options["Pitch Lock"];       // Pitch
+        }
+        return packetData; // 書き換えたデータを返す
+      };
     }
   }
 
@@ -544,43 +560,29 @@ var ModSpin = class extends a {
     const p = o?.gameWorld?.player;
     if (!p) return;
 
+    // 1. 回転オフセットの更新
     this._yawOffset += (this.options["Speed"] * 0.05);
     if (this._yawOffset > Math.PI * 2) this._yawOffset -= Math.PI * 2;
 
-    // ローカルのPitch（上下）だけを自然な値に固定
-    if (this.options["Pitch Lock"] !== null && this.options["Packet Spoof"]) {
-      p.rotation.x = this.options["Pitch Lock"];
-    }
-    
-    // Packet Spoofがfalseの場合は、自分の視点も回す
-    if (!this.options["Packet Spoof"]) {
-      p.rotation.y = this._yawOffset;
-    }
-  }
-
-  _hookPacket() {
-    const p = o?.gameWorld?.player;
-    const server = p?.server || o?.gameWorld?.server;
-    if (!server || !server.sendData || this._origSend) return;
-
-    const self = this;
-    this._origSend = server.sendData;
-    
-    server.sendData = function(...args) {
-      const data = args[1];
-      if (data && Array.isArray(data.r)) {
-        data.r[1] = self._yawOffset % (Math.PI * 2);
-        data.r[0] = self.options["Pitch Lock"];
+    // 2. ローカル視点の制御
+    if (this.options["Packet Spoof"]) {
+      // 相手だけに回す場合：自分のPitchだけ固定し、Yawはマウス操作を維持
+      if (this.options["Pitch Lock"] !== null) {
+        p.rotation.x = this.options["Pitch Lock"];
       }
-      return self._origSend.apply(this, args);
-    };
+    } else {
+      // 自分も回る場合：従来のように両方書き換え
+      p.rotation.y = this._yawOffset;
+      if (this.options["Pitch Lock"] !== null) {
+        p.rotation.x = this.options["Pitch Lock"];
+      }
+    }
   }
 
   onDisable() {
-    const server = o?.gameWorld?.player?.server || o?.gameWorld?.server;
-    if (server && this._origSend) {
-      server.sendData = this._origSend;
-      this._origSend = null;
+    // フックを解除
+    if (this._packetHandlerId && p.listeners[this._packetHandlerId]) {
+      delete p.listeners[this._packetHandlerId];
     }
     this._yawOffset = 0;
   }
