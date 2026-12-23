@@ -521,7 +521,71 @@
         }
         onDisable() { if (o?.gameWorld?.player) o.gameWorld.player.isSprinting = false; }
     };
- 
+// ================== ModSpin (Troll) ==================
+var ModSpin = class extends a {
+  constructor() { 
+    super("Spin", "Troll", { 
+      "Speed": 15,        // 回転速度
+      "Pitch Lock": 0.2,  // 上下の視点固定 (0で水平、1.5で足元)
+      "Packet Spoof": true // true: 相手にだけ回る / false: 自分も回る
+    }); 
+    this._yawOffset = 0;
+    this._origSend = null;
+  }
+
+  onEnable() {
+    this._yawOffset = 0;
+    if (this.options["Packet Spoof"]) {
+      this._hookPacket();
+    }
+  }
+
+  onRender() {
+    const p = o?.gameWorld?.player;
+    if (!p) return;
+
+    this._yawOffset += (this.options["Speed"] * 0.05);
+    if (this._yawOffset > Math.PI * 2) this._yawOffset -= Math.PI * 2;
+
+    // ローカルのPitch（上下）だけを自然な値に固定
+    if (this.options["Pitch Lock"] !== null && this.options["Packet Spoof"]) {
+      p.rotation.x = this.options["Pitch Lock"];
+    }
+    
+    // Packet Spoofがfalseの場合は、自分の視点も回す
+    if (!this.options["Packet Spoof"]) {
+      p.rotation.y = this._yawOffset;
+    }
+  }
+
+  _hookPacket() {
+    const p = o?.gameWorld?.player;
+    const server = p?.server || o?.gameWorld?.server;
+    if (!server || !server.sendData || this._origSend) return;
+
+    const self = this;
+    this._origSend = server.sendData;
+    
+    server.sendData = function(...args) {
+      const data = args[1];
+      if (data && Array.isArray(data.r)) {
+        data.r[1] = self._yawOffset % (Math.PI * 2);
+        data.r[0] = self.options["Pitch Lock"];
+      }
+      return self._origSend.apply(this, args);
+    };
+  }
+
+  onDisable() {
+    const server = o?.gameWorld?.player?.server || o?.gameWorld?.server;
+    if (server && this._origSend) {
+      server.sendData = this._origSend;
+      this._origSend = null;
+    }
+    this._yawOffset = 0;
+  }
+};
+
     var ModStep = class extends a {
         constructor() { super("Step", "Movement", null); this._backup = {}; this._lastPos = null; this._climbCooldown = 0; }
         onEnable() {
