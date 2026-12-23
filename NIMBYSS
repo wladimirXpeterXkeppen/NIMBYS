@@ -337,6 +337,69 @@
     };
  
     // ================== FUN MODULES ==================
+    // ================== ModSpin (Troll / Packet Spoof) ==================
+var ModSpin = class extends a {
+  constructor() { 
+    super("Spin", "Fun", { 
+      "Speed": 15,        // 回転速度
+      "Pitch Lock": 0.2,  // 上下視点固定 (0で水平)
+      "Packet Spoof": true // true: 相手にだけ回る / false: 自分も回る
+    }); 
+    this._yawOffset = 0;
+    this._packetHandlerId = null;
+  }
+
+  onEnable() {
+    this._yawOffset = 0;
+    
+    // パケット偽装がONの場合、既存の p.listeners に処理を追加
+    if (this.options["Packet Spoof"]) {
+      const self = this;
+      this._packetHandlerId = 'nimby_spin_spoof';
+      
+      // NIMBYSのパケットリスナーに登録
+      // TIME_STEP_INFO (ID: 1) が回転パケットであることを前提としています
+      p.listeners[this._packetHandlerId] = function(packetType, packetData) {
+        if (packetType === p.toServer.TIME_STEP_INFO && packetData && Array.isArray(packetData.r)) {
+          packetData.r[1] = self._yawOffset % (Math.PI * 2); // Yaw
+          packetData.r[0] = self.options["Pitch Lock"];       // Pitch
+        }
+        return packetData;
+      };
+    }
+  }
+
+  onRender() {
+    const p = o?.gameWorld?.player;
+    if (!p) return;
+
+    // 1. 回転オフセットの更新
+    this._yawOffset += (this.options["Speed"] * 0.05);
+    if (this._yawOffset > Math.PI * 2) this._yawOffset -= Math.PI * 2;
+
+    // 2. ローカル視点の制御
+    if (this.options["Packet Spoof"]) {
+      // 相手だけに回す場合：自分のPitchだけ固定し、Yawはマウス操作を維持
+      if (this.options["Pitch Lock"] !== null) {
+        p.rotation.x = this.options["Pitch Lock"];
+      }
+    } else {
+      // 自分も回る場合：従来のように両方書き換え
+      p.rotation.y = this._yawOffset;
+      if (this.options["Pitch Lock"] !== null) {
+        p.rotation.x = this.options["Pitch Lock"];
+      }
+    }
+  }
+
+  onDisable() {
+    // フックを解除
+    if (this._packetHandlerId && p.listeners[this._packetHandlerId]) {
+      delete p.listeners[this._packetHandlerId];
+    }
+    this._yawOffset = 0;
+  }
+};
     var ModWeatherScreen = class extends a {
         constructor() { super("WeatherScreen", "Fun", { "Rain Mode": false, "Snow Mode": false, "Lightning Mode": false, "Dark Mode": false, "Fade (1-100)": 20, "Radius (1-10)": 5 }); this.canvas = null; this.ctx = null; this.rainParts = []; this.snowParts = []; this.animationId = null; this.resizeHandler = this.resize.bind(this); }
         initCanvas() { if (this.canvas) return; this.canvas = document.createElement("canvas"); this.canvas.style.cssText = "position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 9998; pointer-events: none;"; document.body.appendChild(this.canvas); this.ctx = this.canvas.getContext("2d"); this.resize(); window.addEventListener("resize", this.resizeHandler); }
