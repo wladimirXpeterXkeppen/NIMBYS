@@ -531,29 +531,66 @@ var ModSpin = class extends a {
         }
     };
     
-    var ModVelocity = class extends a {
-        constructor() { super("Velocity", "Movement", { "Horizontal": 90, "Vertical": 100, "Chance": 100, "Only When Hit": true }); this._lastVel = {x: 0, y: 0, z: 0}; this._kbDetected = false; }
-        onRender() {
-            const p = o?.gameWorld?.player;
-            if (!p || !p.velocity?.velVec3) return;
-            const vel = p.velocity.velVec3;
-            const dx = vel.x - this._lastVel.x, dz = vel.z - this._lastVel.z;
-            const suddenMove = Math.sqrt(dx*dx + dz*dz) > 0.12;
-            const isHurt = p.hurtTime > 0;
-            if ((suddenMove || isHurt) && (!this.options["Only When Hit"] || isHurt)) {
-                if (Math.random() * 100 <= this.options["Chance"]) {
-                    const hFactor = (100 - this.options["Horizontal"]) / 100;
-                    const vFactor = (100 - this.options["Vertical"]) / 100;
-                    vel.x *= hFactor; vel.z *= hFactor; vel.y *= vFactor;
-                    this._kbDetected = true;
-                }
-            }
-            this._lastVel = {x: vel.x, y: vel.y, z: vel.z};
-            this._kbDetected = false;
+var ModVelocity = class extends a {
+    constructor() { 
+        super("Velocity", "Movement", { 
+            "Mode": "Normal",
+            "Water Check": true,
+            "Sneak Check": true, 
+            "Only Forward": true,
+            "Only When Hit": false
+        }); 
+        this._lastVel = {x: 0, y: 0, z: 0};
+    }
+
+    onRender() {
+        const p = o?.gameWorld?.player;
+        if (!p || !p.velocity?.velVec3) return;
+        
+        const vel = p.velocity.velVec3;
+        const inputs = p.inputs;
+        
+        // Water Check: 水中ではKB軽減を適用しない
+        if (this.options["Water Check"]) {
+            if (p.isInWater || p.eyesInWater) return;
         }
-        onDisable() { this._lastVel = {x: 0, y: 0, z: 0}; this._kbDetected = false; }
-    };
- 
+        
+        // Sneak Check: スニーク中はKB軽減を適用しない
+        if (this.options["Sneak Check"]) {
+            if (inputs.crouch || inputs.sneak || inputs.sneaking) return;
+        }
+        
+        // Only Forward: 前方移動時のみKB軽減を適用
+        if (this.options["Only Forward"]) {
+            const moveY = typeof inputs.movey === 'number' ? inputs.movey : 0;
+            const moveX = typeof inputs.movex === 'number' ? inputs.movex : 0;
+            const isMovingForward = moveY < 0 || (inputs.forward && !inputs.back);
+            // 移動していて、かつ前方ではない場合は適用しない
+            if ((moveX !== 0 || moveY !== 0) && !isMovingForward) return;
+        }
+
+        // KB検出（速度の急激な変化）またはダメージ判定
+        const dx = vel.x - this._lastVel.x;
+        const dz = vel.z - this._lastVel.z;
+        const suddenMove = Math.sqrt(dx*dx + dz*dz) > 0.12;
+        const isHurt = p.hurtTime > 0;
+
+        // KB検出時、または「Only When Hit」が有効でかつダメージを受けている場合に発動
+        if ((suddenMove || isHurt) && (!this.options["Only When Hit"] || isHurt)) {
+            // Vezula準拠のKB大幅軽減ロジック（約90%カット）
+            const reduction = 0.1; 
+            vel.x *= reduction;
+            vel.z *= reduction;
+            vel.y *= reduction;
+        }
+        
+        this._lastVel = {x: vel.x, y: vel.y, z: vel.z};
+    }
+
+    onDisable() { 
+        this._lastVel = {x: 0, y: 0, z: 0}; 
+    }
+};
     var ModFly = class extends a { constructor() { super("Fly", "Movement", { "Vertical Speed": 5 }); } onRender() { if (o?.gameWorld?.player) { o.gameWorld.player.velocity.gravity = 0; if (o.gameWorld.player.inputs.jump) o.gameWorld.player.velocity.velVec3.y = this.options["Vertical Speed"]; else if (o.gameWorld.player.inputs.crouch) o.gameWorld.player.velocity.velVec3.y = -this.options["Vertical Speed"]; else o.gameWorld.player.velocity.velVec3.y = 0; } } onDisable() { if (o.gameWorld?.player) o.gameWorld.player.velocity.gravity = 23; } };
     var ModSpeed = class extends a { constructor() { super("Speed", "Movement", { Speed: 15 }); } onRender() { if (o?.gameWorld?.player) { o.gameWorld.player.velocity.moveSpeed = this.options.Speed; o.gameWorld.player.velocity.fastMoveSpeed = this.options.Speed; } } onDisable() { if (o.gameWorld?.player) { o.gameWorld.player.velocity.moveSpeed = 4.5; o.gameWorld.player.velocity.fastMoveSpeed = 6.4; } } };
     var ModNoClip = class extends a { constructor() { super("NoClip", "Movement"); } get playerPhysicsSystem() { const gw = o?.gameWorld; if (!gw?.systemsManager?.activeSystems) return null; const sys = gw.systemsManager.activeSystems.find(e => e?.playerPhysicsSystem); return sys?.playerPhysicsSystem || null; } onRender() { const sys = this.playerPhysicsSystem; if (!sys) return; this._og = this._og || sys.resolveBlockCollision; if (sys.resolveBlockCollision == this._og) sys.resolveBlockCollision = () => {}; } onDisable() { const sys = this.playerPhysicsSystem; if (sys && this._og) sys.resolveBlockCollision = this._og; } };
